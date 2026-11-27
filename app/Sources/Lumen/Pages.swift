@@ -85,6 +85,9 @@ struct OverviewPage: View {
                 RowDivider()
                 InfoRow(icon: "square.grid.2x2", title: "Через прокси", value: appsCountText,
                         tone: state == .on ? .ok : .idle) { store.page = .apps }
+                RowDivider()
+                InfoRow(icon: "list.bullet.rectangle", title: "Журнал", value: store.journalShort,
+                        tone: store.journalTone) { store.page = .journal }
             }
         }
     }

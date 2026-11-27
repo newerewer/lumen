@@ -187,7 +187,8 @@ struct Sidebar: View {
         VStack(spacing: 4) {
             Color.clear.frame(height: store.isFullScreen ? 10 : Layout.trafficLights)
             ForEach(Store.Page.allCases) { p in
-                SidebarItem(page: p, selected: store.page == p) { store.page = p }
+                SidebarItem(page: p, selected: store.page == p,
+                            badge: p == .journal && store.unseenProblems) { store.page = p }
             }
             Spacer()
             VStack(spacing: 6) {
@@ -220,6 +221,7 @@ struct Sidebar: View {
 struct SidebarItem: View {
     var page: Store.Page
     var selected: Bool
+    var badge: Bool = false
     var action: () -> Void
     @State private var hover = false
 
@@ -229,6 +231,13 @@ struct SidebarItem: View {
                 Image(systemName: selected ? page.iconSelected : page.icon)
                     .font(.system(size: 19, weight: .regular))
                     .frame(height: 22)
+                    .overlay(alignment: .topTrailing) {
+                        if badge {
+                            Circle().fill(Palette.loss).frame(width: 8, height: 8)
+                                .overlay(Circle().strokeBorder(Palette.surface, lineWidth: 1.5))
+                                .offset(x: 5, y: -2)
+                        }
+                    }
                 Text(page.shortTitle).font(.system(size: 10.5, weight: selected ? .semibold : .medium))
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
@@ -252,6 +261,7 @@ extension Store.Page {
         case .proxy: "Прокси"
         case .apps: "Приложения"
         case .killswitch: "Kill switch"
+        case .journal: "Журнал"
         case .settings: "Настройки"
         }
     }
@@ -261,6 +271,7 @@ extension Store.Page {
         case .proxy: "globe"
         case .apps: "square.grid.2x2.fill"
         case .killswitch: "shield.lefthalf.filled"
+        case .journal: "list.bullet.rectangle.fill"
         case .settings: "slider.horizontal.3"
         }
     }

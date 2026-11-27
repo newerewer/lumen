@@ -10,6 +10,8 @@
 #   ctl killswitch      привести pf-правило в порядок (вызывает служба раз в 10 с)
 #   ctl killswitch-on   включить kill switch (по умолчанию включён)
 #   ctl killswitch-off  выключить kill switch: правило снимается, служба его больше не ставит
+#   ctl watch           то, что служба делает раз в 10 с: kill switch, журнал событий, обрезка журналов
+#   ctl logs events|core|killswitch|clear   журналы для приложения (сами файлы — только root)
 set -u
 set -o pipefail
 # sudo на macOS сохраняет HOME пользователя: без сброса jq от root прочитал бы ~/.jq пользователя.
@@ -31,6 +33,10 @@ TERM_PORT=20807
 ANCHOR="com.apple/lumen"
 PF_TOKEN="$DATA/pf.token"
 KS_OFF="$DATA/ks.off"   # есть файл — пользователь выключил kill switch
+KSLOG="$DATA/killswitch.log"
+EVENTS="$DATA/events.log"   # журнал событий: по строке JSON на событие, хранится 7 дней
+HEALTH="$DATA/health"       # что служба видела в прошлый раз — чтобы писать только перемены
+PRUNED="$DATA/events.pruned"
 ANTH_IPS="160.79.104.0/21 153.61.208.0/20 153.61.224.0/22 2607:6bc0::/48"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -38,6 +44,42 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 jq_() { HOME=/var/empty /usr/bin/jq "$@"; }
 json_str() { jq_ -Rn --arg s "$1" '$s'; }
+
+# ---------------------------------------------------------------- журнал событий
+# ev <ok|info|warn|bad> <вид> <текст>
+ev() {
+  ( umask 077
+    jq_ -cn --argjson t "$(date +%s)" --arg lvl "$1" --arg kind "$2" --arg msg "$3" \
+      '{t: $t, src: "core", lvl: $lvl, kind: $kind, msg: $msg}' >> "$EVENTS" ) 2>/dev/null || true
+}
+
+dur() {
+  local s=$1
+  if [ "$s" -lt 60 ]; then echo "$s с"
+  elif [ "$s" -lt 3600 ]; then echo "$((s / 60)) мин"
+  else echo "$((s / 3600)) ч $((s % 3600 / 60)) мин"; fi
+}
+
+H_TUN=off H_DOWN=0 H_PID="" H_VPN="" H_KS="" H_BOOT=""
+health_load() {
+  [ -f "$HEALTH" ] || return 0
+  local k v
+  while IFS='=' read -r k v; do
+    case "$v" in *[!A-Za-z0-9._-]*) continue ;; esac
+    case "$k" in
+      TUN) H_TUN=$v ;; DOWN) H_DOWN=$v ;; PID) H_PID=$v ;; VPN) H_VPN=$v ;; KS) H_KS=$v ;; BOOT) H_BOOT=$v ;;
+    esac
+  done < "$HEALTH"
+  case "$H_DOWN" in ""|*[!0-9]*) H_DOWN=0 ;; esac
+}
+health_save() {
+  ( umask 077
+    printf 'TUN=%s\nDOWN=%s\nPID=%s\nVPN=%s\nKS=%s\nBOOT=%s\n' \
+      "$H_TUN" "$H_DOWN" "$H_PID" "$H_VPN" "$H_KS" "$H_BOOT" > "$HEALTH.tmp" ) && mv -f "$HEALTH.tmp" "$HEALTH"
+}
+
+singbox_pid() { launchctl print "system/$LABEL" 2>/dev/null | awk '$1 == "pid" { print $3; exit }'; }
+boot_id() { sysctl -n kern.boottime 2>/dev/null | sed -E 's/^[{] sec = ([0-9]+),.*$/\1/'; }
 
 user_home() {
   [ -n "${SUDO_USER:-}" ] || die "запускайте через sudo от имени пользователя"
@@ -122,8 +164,139 @@ cmd_killswitch() {
   esac
 }
 
-cmd_killswitch_on() { rm -f "$KS_OFF"; cmd_killswitch; }
-cmd_killswitch_off() { : > "$KS_OFF"; chmod 644 "$KS_OFF"; cmd_killswitch; }
+cmd_killswitch_on() {
+  rm -f "$KS_OFF"
+  ev info ks_on "Kill switch включён"
+  health_load; H_KS=ok; health_save
+  cmd_killswitch
+}
+cmd_killswitch_off() {
+  : > "$KS_OFF"; chmod 644 "$KS_OFF"
+  ev warn ks_off "Kill switch выключен вручную"
+  health_load; H_KS=off; health_save
+  cmd_killswitch
+}
+
+# ---------------------------------------------------------------- служба: раз в 10 с
+# Пишет в журнал только перемены: туннель упал или поднялся, sing-box перезапустился,
+# появился другой VPN, kill switch сбросили и он восстановил правило.
+cmd_watch() {
+  health_load
+  local now boot; now="$(date +%s)"; boot="$(boot_id)"
+  if [ -n "$H_BOOT" ] && [ -n "$boot" ] && [ "$boot" != "$H_BOOT" ]; then
+    ev info boot "Mac перезагружен"
+    H_TUN=off; H_PID=""; H_KS=""
+  fi
+  H_BOOT=$boot
+
+  # Туннель
+  if [ -e "$ACTIVE" ] && ! singbox_loaded; then
+    rm -f "$ACTIVE"
+    [ "$H_TUN" = off ] || ev warn tunnel_stopped "sing-box не запущен — туннель выключен"
+    H_TUN=off
+  fi
+  if [ -e "$ACTIVE" ]; then
+    local pid; pid="$(singbox_pid)"
+    if [ -n "$H_PID" ] && [ -n "$pid" ] && [ "$pid" != "$H_PID" ]; then
+      ev warn singbox_restart "sing-box перезапустился"
+    fi
+    [ -z "$pid" ] || H_PID=$pid
+    if tun_up; then
+      [ "$H_TUN" != down ] || ev ok tunnel_up "Туннель снова работает, перерыв $(dur $((now - H_DOWN)))"
+      H_TUN=up
+    else
+      if [ "$H_TUN" != down ]; then
+        ev bad tunnel_down "Туннель перестал работать: интерфейс $TUN_IF пропал"
+        H_DOWN=$now
+      fi
+      H_TUN=down
+    fi
+  else
+    H_TUN=off; H_PID=""
+  fi
+
+  # Другой VPN
+  local vpn; vpn="$(other_vpn_if)"
+  if [ "$vpn" != "$H_VPN" ]; then
+    if [ -n "$vpn" ]; then ev warn other_vpn "Трафик держит другой VPN (интерфейс $vpn)"
+    else ev info other_vpn_gone "Другой VPN выключен"; fi
+    H_VPN=$vpn
+  fi
+
+  # Kill switch
+  if ks_wanted; then
+    local before out; before="$(ks_state)"
+    if out="$(cmd_killswitch 2>&1)"; then
+      if [ "$H_KS" = ok ]; then
+        case "$before" in
+          *'"pf_enabled":false'*) ev warn ks_pf "pf выключила другая программа — kill switch включил его снова" ;;
+          *'"rules_loaded":false'*|*'"anchor_hooked":false'*) ev warn ks_rules "Правило kill switch пропало — восстановлено" ;;
+        esac
+      elif [ "$H_KS" = bad ]; then
+        ev ok ks_ok "Kill switch снова работает"
+      fi
+      H_KS=ok
+    else
+      [ "$H_KS" = bad ] || ev bad ks_fail "Kill switch не работает: $(printf '%s' "$out" | tail -1)"
+      H_KS=bad
+    fi
+  else
+    cmd_killswitch >/dev/null 2>&1
+    H_KS=off
+  fi
+
+  maintain_logs
+  health_save
+}
+
+# Обрезка файла, в который дописывает другой процесс: launchd открывает журналы на дозапись,
+# поэтому после усечения запись продолжается с начала файла, без «дыр».
+trim_log() {
+  local f=$1 max=$2 size
+  [ -f "$f" ] || return 0
+  size="$(stat -f %z "$f" 2>/dev/null || echo 0)"
+  [ "$size" -gt "$max" ] || return 0
+  ( umask 077
+    tail -c $((max / 2)) "$f" | tail -n +2 > "$f.tmp" && cat "$f.tmp" > "$f" )
+  rm -f "$f.tmp"
+}
+
+maintain_logs() {
+  local f
+  for f in "$LOG" "$KSLOG" "$EVENTS"; do [ -f "$f" ] && chmod 600 "$f"; done
+  trim_log "$LOG" 2097152
+  trim_log "$KSLOG" 262144
+  # События старше 7 дней убираем раз в час.
+  if [ -f "$EVENTS" ] && [ -z "$(find "$PRUNED" -mmin -60 2>/dev/null)" ]; then
+    local cut tmp
+    cut=$(( $(date +%s) - 7 * 86400 ))
+    if tmp="$(mktemp "$DATA/events.XXXXXX")"; then
+      chmod 600 "$tmp"
+      if jq_ -cR --argjson cut "$cut" 'fromjson? | select(.t >= $cut)' "$EVENTS" > "$tmp"; then
+        mv -f "$tmp" "$EVENTS"
+      else
+        rm -f "$tmp"
+      fi
+    fi
+    : > "$PRUNED"
+  fi
+  if [ -f "$EVENTS" ] && [ "$(stat -f %z "$EVENTS")" -gt 1048576 ]; then
+    ( umask 077; tail -n 3000 "$EVENTS" > "$EVENTS.tmp" ) && mv -f "$EVENTS.tmp" "$EVENTS"
+  fi
+}
+
+cmd_logs() {
+  case "${1:-}" in
+    events) [ ! -f "$EVENTS" ] || tail -n 3000 "$EVENTS" ;;
+    core) [ ! -f "$LOG" ] || tail -n 400 "$LOG" ;;
+    killswitch) [ ! -f "$KSLOG" ] || tail -n 200 "$KSLOG" ;;
+    clear)
+      local f
+      for f in "$EVENTS" "$LOG" "$KSLOG"; do [ ! -f "$f" ] || : > "$f"; done ;;
+    *) die "использование: ctl logs events|core|killswitch|clear" ;;
+  esac
+  return 0
+}
 
 # --------------------------------------------------------------------- apply
 cmd_apply() {
@@ -149,6 +322,7 @@ cmd_apply() {
 }
 
 # --------------------------------------------------------------------- start/stop
+
 cmd_start() {
   [ -f "$CONFIG" ] || die "конфиг не собран: сначала ctl apply"
   if ! tun_up; then
@@ -170,12 +344,18 @@ cmd_start() {
     die "туннель не поднялся. Хвост журнала: $(tail -5 "$LOG" 2>/dev/null | tr '\n' ' ')"
   fi
   : > "$ACTIVE"; chmod 644 "$ACTIVE"
+  ev ok tunnel_on "Туннель включён"
+  health_load; H_TUN=up; H_PID="$(singbox_pid)"; health_save
   cmd_status
 }
 
 cmd_stop() {
+  local was=false
+  [ -e "$ACTIVE" ] && was=true
   rm -f "$ACTIVE"
   launchctl bootout "system/$LABEL" >/dev/null 2>&1 || true
+  [ "$was" = false ] || ev info tunnel_off "Туннель выключен"
+  health_load; H_TUN=off; H_PID=""; health_save
   cmd_status
 }
 
@@ -197,5 +377,7 @@ case "${1:-}" in
   killswitch) cmd_killswitch ;;
   killswitch-on) cmd_killswitch_on ;;
   killswitch-off) cmd_killswitch_off ;;
-  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off" ;;
+  watch) cmd_watch ;;
+  logs) cmd_logs "${2:-}" ;;
+  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off|watch|logs" ;;
 esac

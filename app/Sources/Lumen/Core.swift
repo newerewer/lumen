@@ -153,8 +153,8 @@ enum Core {
 
     /// `sudo -n ctl <cmd>`: без пароля, правило в /etc/sudoers.d ставит install.sh.
     @discardableResult
-    static func ctl(_ command: String) async throws -> String {
-        let r = await run("/usr/bin/sudo", ["-n", ctlPath, command])
+    static func ctl(_ command: String, _ args: String...) async throws -> String {
+        let r = await run("/usr/bin/sudo", ["-n", ctlPath, command] + args)
         guard r.status == 0 else {
             let msg = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             if msg.contains("password is required") {

@@ -5,7 +5,7 @@ import Observation
 @Observable
 final class Store {
     enum Page: String, CaseIterable, Identifiable {
-        case overview, proxy, apps, killswitch, settings
+        case overview, proxy, apps, killswitch, journal, settings
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -13,6 +13,7 @@ final class Store {
             case .proxy: "Прокси"
             case .apps: "Приложения"
             case .killswitch: "Kill switch"
+            case .journal: "Журнал"
             case .settings: "Настройки"
             }
         }
@@ -22,12 +23,15 @@ final class Store {
             case .proxy: "globe"
             case .apps: "square.grid.2x2"
             case .killswitch: "shield.lefthalf.filled"
+            case .journal: "list.bullet.rectangle"
             case .settings: "slider.horizontal.3"
             }
         }
     }
 
-    var page: Page = .overview
+    var page: Page = .overview {
+        didSet { if page == .journal { markJournalSeen() } }
+    }
 
     /// Сохранённые настройки и черновик, который правят экраны.
     var saved: TunnelSettings
@@ -47,6 +51,14 @@ final class Store {
     var notice: String?        // последнее успешное действие
     var tunnelSince: Date?
 
+    /// Журнал: события ядра и приложения, новые сверху.
+    var events: [LumenEvent] = []
+    var coreJournalAvailable = true
+    var diagnostics: [DiagItem]?
+    var diagnosing = false
+    var diagnosticsAt: Date?
+    var journalSeen: Double = UserDefaults.standard.double(forKey: "journalSeen")
+
     /// Пользователь хочет, чтобы туннель был включён: поднимаем его при запуске приложения.
     var autoConnect: Bool {
         get { UserDefaults.standard.bool(forKey: "autoConnect") }
@@ -55,6 +67,7 @@ final class Store {
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private var didAutoConnect = false
+    @ObservationIgnored private var pollTick = 0
 
     init() {
         let loaded = TunnelSettings.load()
@@ -101,6 +114,7 @@ final class Store {
             while !Task.isCancelled {
                 await self?.refresh()
                 await self?.autoConnectOnce()
+                await self?.pollEvents()
                 try? await Task.sleep(for: .seconds(3))
             }
         }
@@ -135,6 +149,91 @@ final class Store {
         }
     }
 
+    // MARK: журнал
+
+    private func pollEvents() async {
+        if pollTick % 10 == 0 { await refreshEvents() }
+        pollTick += 1
+    }
+
+    func refreshEvents() async {
+        guard !snapshotMode else { return }
+        var list = AppEventLog.load()
+        if coreInstalled {
+            do {
+                list += LumenEvent.parse(lines: try await Core.ctl("logs", "events"))
+                coreJournalAvailable = true
+            } catch {
+                // Старое ядро не знает команды logs: события ядра появятся после обновления.
+                coreJournalAvailable = false
+            }
+        }
+        events = list.sorted { $0.t > $1.t }
+        if page == .journal { markJournalSeen() }
+    }
+
+    /// В журнале есть предупреждения или сбои, которые ещё не видели.
+    var unseenProblems: Bool { events.contains { $0.isProblem && $0.t > journalSeen } }
+
+    func markJournalSeen() {
+        guard !snapshotMode else { return }
+        let now = Date().timeIntervalSince1970
+        guard now - journalSeen > 1 else { return }
+        journalSeen = now
+        UserDefaults.standard.set(now, forKey: "journalSeen")
+    }
+
+    /// Запись приложения в журнал (сразу видна в ленте).
+    func log(_ lvl: String, _ kind: String, _ msg: String) {
+        AppEventLog.add(lvl, kind, msg)
+        events.insert(LumenEvent(t: Date().timeIntervalSince1970.rounded(), src: "app", lvl: lvl, kind: kind, msg: msg), at: 0)
+    }
+
+    func logProbe(_ r: ProxyProbe.Result) {
+        if r.ok { log("ok", "probe_ok", "Прокси отвечает" + (r.millis.map { " за \($0) мс" } ?? "")) }
+        else { log("bad", "probe_fail", "Прокси не отвечает: \(r.message)") }
+    }
+
+    func runDiagnostics() {
+        guard !diagnosing else { return }
+        diagnosing = true
+        let settings = saved
+        Task {
+            await refresh()
+            let items = await Diagnostics.run(settings: settings, status: status, coreInstalled: coreInstalled)
+            diagnostics = items
+            diagnosticsAt = Date()
+            diagnosing = false
+            let bad = items.filter { $0.tone == .bad }, warn = items.filter { $0.tone == .warn }
+            if bad.isEmpty && warn.isEmpty {
+                log("ok", "diag", "Проверка: всё в порядке")
+            } else {
+                log(bad.isEmpty ? "warn" : "bad", "diag", "Проверка: " + (bad + warn).map(\.title).joined(separator: "; "))
+            }
+        }
+    }
+
+    func clearJournal() {
+        AppEventLog.clear()
+        events = []
+        Task {
+            if coreInstalled { _ = try? await Core.ctl("logs", "clear") }
+            await refreshEvents()
+        }
+    }
+
+    private static func actionTitle(_ name: String) -> String {
+        switch name {
+        case "connect": "Подключение"
+        case "stop": "Отключение"
+        case "ks-on", "ks-off": "Kill switch"
+        case "install": "Переустановка ядра"
+        case "uninstall": "Удаление ядра"
+        case "save": "Сохранение настроек"
+        default: "Действие"
+        }
+    }
+
     // MARK: действия
 
     private func perform(_ name: String, _ work: @escaping () async throws -> String?) {
@@ -147,10 +246,12 @@ final class Store {
                 notice = try await work()
             } catch {
                 self.error = error.localizedDescription
+                if name != "probe" { log("bad", "action_failed", "\(Self.actionTitle(name)): \(error.localizedDescription)") }
             }
             busy = nil
             step = nil
             await refresh()
+            await refreshEvents()
         }
     }
 
@@ -210,6 +311,7 @@ final class Store {
             var settings = draft
             let probe = await ProxyProbe.check(settings.proxy)
             lastProbe = probe
+            logProbe(probe)
             guard probe.ok else { throw Core.Failure(message: probe.message) }
             phases[.probe] = .ok
 
@@ -230,6 +332,7 @@ final class Store {
             let controllable = await Core.canControl()
             if !Core.isUpToDate || !controllable {
                 try await Core.install()
+                log("info", "core_installed", "Ядро установлено или обновлено")
                 phases[.core] = .ok
             } else {
                 phases[.core] = .skip
@@ -260,11 +363,14 @@ final class Store {
 
             notice = blockedByVPN == nil ? "Подключено" : nil
             await refresh()
+            await refreshEvents()
             return true
         } catch {
             phases[current] = .err(error.localizedDescription)
             self.error = error.localizedDescription
+            if current != .probe { log("bad", "connect_failed", "Подключение, шаг «\(current.label)»: \(error.localizedDescription)") }
             await refresh()
+            await refreshEvents()
             return false
         }
     }
@@ -333,7 +439,7 @@ final class Store {
         let proxy = draft.proxy
         perform("probe") { [weak self] in
             let r = await ProxyProbe.check(proxy)
-            await MainActor.run { self?.lastProbe = r }
+            await MainActor.run { self?.lastProbe = r; self?.logProbe(r) }
             if !r.ok { throw Core.Failure(message: r.message) }
             return nil
         }
@@ -343,6 +449,7 @@ final class Store {
         perform("install") {
             try await Core.install()
             if TunnelSettings.load() != nil { try await Core.ctl("apply") }
+            await MainActor.run { self.log("info", "core_installed", "Ядро переустановлено") }
             return "Ядро переустановлено"
         }
     }
@@ -351,7 +458,10 @@ final class Store {
         perform("uninstall") { [weak self] in
             try? await Core.setTerminalEnv(false, directDomains: [])
             try await Core.uninstall()
-            await MainActor.run { self?.autoConnect = false }
+            await MainActor.run {
+                self?.autoConnect = false
+                self?.log("info", "core_removed", "Ядро удалено, kill switch снят")
+            }
             return "Ядро удалено, kill switch снят"
         }
     }

@@ -61,6 +61,7 @@ cat > "$DATA/local.lumen.singbox.plist" <<EOF
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>3</integer>
+  <key>Umask</key><integer>63</integer>
   <key>StandardErrorPath</key><string>$DATA/sing-box.log</string>
   <key>StandardOutPath</key><string>$DATA/sing-box.log</string>
 </dict>
@@ -75,10 +76,11 @@ cat > "$KS_PLIST" <<EOF
 <dict>
   <key>Label</key><string>local.lumen.killswitch</string>
   <key>ProgramArguments</key>
-  <array><string>$CTL</string><string>killswitch</string></array>
+  <array><string>$CTL</string><string>watch</string></array>
   <key>RunAtLoad</key><true/>
   <key>StartInterval</key><integer>10</integer>
   <key>StandardErrorPath</key><string>$DATA/killswitch.log</string>
+  <key>Umask</key><integer>63</integer>
 </dict>
 </plist>
 EOF

@@ -161,6 +161,43 @@ struct WindowShot: NSViewRepresentable {
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-overview-ksoff.png"))
             store.status = onStatus
+
+            // Журнал: примерные события за два дня и результат проверки.
+            let now = Date().timeIntervalSince1970
+            func e(_ ago: Double, _ src: String, _ lvl: String, _ kind: String, _ msg: String) -> LumenEvent {
+                LumenEvent(t: now - ago, src: src, lvl: lvl, kind: kind, msg: msg)
+            }
+            store.events = [
+                e(60, "app", "ok", "diag", "Проверка: всё в порядке"),
+                e(600, "core", "ok", "tunnel_up", "Туннель снова работает, перерыв 40 с"),
+                e(640, "core", "warn", "singbox_restart", "sing-box перезапустился"),
+                e(640, "core", "bad", "tunnel_down", "Туннель перестал работать: интерфейс utun199 пропал"),
+                e(3600, "core", "warn", "ks_pf", "pf выключила другая программа — kill switch включил его снова"),
+                e(7200, "app", "ok", "probe_ok", "Прокси отвечает за 182 мс"),
+                e(7210, "core", "ok", "tunnel_on", "Туннель включён"),
+                e(90000, "core", "info", "tunnel_off", "Туннель выключен"),
+                e(91000, "core", "warn", "other_vpn", "Трафик держит другой VPN (интерфейс utun226)"),
+                e(91010, "core", "warn", "other_vpn", "Трафик держит другой VPN (интерфейс utun226)"),
+                e(95000, "core", "info", "boot", "Mac перезагружен"),
+            ]
+            store.diagnostics = [
+                DiagItem(id: "proxy", tone: .ok, title: "Прокси отвечает", detail: "SOCKS5 · 203.0.113.10:1080 · 182 мс"),
+                DiagItem(id: "tunnel", tone: .ok, title: "Туннель работает", detail: "Интерфейс utun199"),
+                DiagItem(id: "anthropic", tone: .ok, title: "Anthropic отвечает через туннель", detail: "api.anthropic.com · HTTP 404 · 412 мс"),
+                DiagItem(id: "ks", tone: .ok, title: "Kill switch работает", detail: "pf включён, правило для Anthropic загружено"),
+                DiagItem(id: "direct", tone: .ok, title: "Прямой путь к Anthropic закрыт", detail: "Пробное соединение через en0 в обход туннеля отклонил файрвол"),
+            ]
+            store.diagnosticsAt = Date(timeIntervalSince1970: now - 60)
+            store.journalSeen = 0
+            store.page = .overview
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-overview-journal.png"))
+            store.page = .journal
+            try? await Task.sleep(for: .milliseconds(600))
+            capture(window, out.appendingPathComponent("window-journal.png"))
+            NSApp.appearance = NSAppearance(named: .aqua)
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-journal-light.png"))
             NSApp.appearance = NSAppearance(named: .aqua)
             for page in [Store.Page.overview, .proxy, .apps, .settings] {
                 store.page = page
@@ -230,6 +267,7 @@ struct PageBody: View {
         case .proxy: ProxyPage()
         case .apps: AppsPage()
         case .killswitch: KillSwitchPage()
+        case .journal: JournalPage()
         case .settings: SettingsPage()
         }
     }
