@@ -1,0 +1,567 @@
+import SwiftUI
+
+/// Мастер первого запуска: слева панель с логотипом и вертикальными шагами, справа содержимое шага.
+/// Прокси → Приложения → Настройка → Готово.
+struct WizardView: View {
+    @Environment(Store.self) private var store
+
+    enum Step: Int, CaseIterable {
+        case proxy, apps, install, done
+        var label: String {
+            switch self {
+            case .proxy: "Прокси"
+            case .apps: "Приложения"
+            case .install: "Настройка"
+            case .done: "Готово"
+            }
+        }
+        var caption: String {
+            switch self {
+            case .proxy: "SOCKS5 от продавца"
+            case .apps: "Что пустить через прокси"
+            case .install: "Ядро, kill switch, туннель"
+            case .done: "Проверка маршрута"
+            }
+        }
+    }
+
+    @State var step: Step = .proxy
+    @State private var forward = true
+
+    var body: some View {
+        HStack(spacing: 0) {
+            StepRail(step: step)
+                .padding(.leading, Layout.inset)
+                .padding(.vertical, Layout.inset)
+            Group {
+                switch step {
+                case .proxy: WizardProxyStep(next: { go(.apps) })
+                case .apps: WizardAppsStep(back: { go(.proxy) }, next: { go(.install) })
+                case .install: WizardInstallStep(back: { go(.apps) }, done: { go(.done) })
+                case .done: WizardDoneStep()
+                }
+            }
+            .id(step)
+            .transition(.asymmetric(
+                insertion: .offset(y: forward ? 18 : -18).combined(with: .opacity),
+                removal: .opacity))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(AppBackground())
+        .ignoresSafeArea(.container, edges: .top)
+        .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32), value: step)
+    }
+
+    private func go(_ s: Step) {
+        forward = s.rawValue >= step.rawValue
+        step = s
+    }
+}
+
+/// Левая панель мастера: кнопки окна, логотип, шаги сверху вниз с соединительной линией.
+struct StepRail: View {
+    var step: WizardView.Step
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: store.isFullScreen ? 10 : Layout.trafficLights)
+            HStack(spacing: 10) {
+                LumenMark(size: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Lumen").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.fg)
+                    Text("первый запуск").font(.system(size: 11.5)).foregroundStyle(Palette.silverFaint)
+                }
+            }
+            .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 26)
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(WizardView.Step.allCases, id: \.self) { s in
+                    let done = s.rawValue < step.rawValue
+                    let current = s == step
+                    HStack(alignment: .top, spacing: 12) {
+                        VStack(spacing: 0) {
+                            ZStack {
+                                Circle().fill(current ? AnyShapeStyle(Palette.brandGradient)
+                                              : done ? AnyShapeStyle(Palette.accent.opacity(0.18))
+                                              : AnyShapeStyle(Palette.surface2))
+                                if done {
+                                    Image(systemName: "checkmark").font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(Palette.accentBright)
+                                } else {
+                                    Text("\(s.rawValue + 1)").font(.system(size: 11.5, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(current ? .white : Palette.silverFaint)
+                                }
+                            }
+                            .frame(width: 24, height: 24)
+                            if s != .done {
+                                Rectangle().fill(done ? Palette.accent.opacity(0.45) : Palette.border)
+                                    .frame(width: 2, height: 30)
+                            }
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.label).font(.system(size: 13, weight: current ? .semibold : .medium))
+                                .foregroundStyle(current ? Palette.fg : done ? Palette.silver : Palette.silverFaint)
+                            Text(s.caption).font(.system(size: 11.5)).foregroundStyle(Palette.silverFaint)
+                                .lineLimit(1)
+                        }
+                        .padding(.top, 3)
+                    }
+                }
+            }
+            .padding(.horizontal, 18)
+
+            Spacer()
+            Text("Запросы к Anthropic никогда не уйдут с вашего IP — даже если прокси упадёт.")
+                .font(.system(size: 11.5)).foregroundStyle(Palette.silverFaint)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(18)
+        }
+        .frame(width: 232)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.border))
+    }
+}
+
+/// Маленький логотип Lumen (та же картинка, что иконка приложения).
+struct LumenMark: View {
+    var size: CGFloat
+    var body: some View {
+        AppIconArt()
+            .scaleEffect(size / 824)
+            .frame(width: size, height: size)
+            .clipped()
+    }
+}
+
+// MARK: - Каркас шага
+
+struct WizardTitle: View {
+    var title: String
+    var sub: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(Palette.fg)
+            if let sub {
+                Text(sub).font(.system(size: 13.5)).foregroundStyle(Palette.silverDim)
+                    .lineSpacing(2)
+                    .frame(maxWidth: 480, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 54)
+    }
+}
+
+/// Режим снимков экрана: без прокрутки (ImageRenderer её не рисует) и без запуска настройки.
+@MainActor var snapshotMode = false
+
+/// Содержимое шага с кнопками в конце (без отдельной полосы-подвала во всю ширину).
+struct WizardStepFrame<Content: View, Footer: View>: View {
+    @ViewBuilder var content: Content
+    @ViewBuilder var footer: Footer
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if snapshotMode {
+                VStack(alignment: .leading, spacing: 0) { content }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { content }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.never)
+            }
+            HStack(spacing: 10) { footer }
+                .padding(.top, 12)
+        }
+        .padding(.horizontal, 40).padding(.bottom, 28)
+    }
+}
+
+/// «Пропустить»: тихая кнопка в подвале, сразу в главное окно. Подключиться можно потом.
+struct SkipButton: View {
+    @Environment(Store.self) private var store
+    @State private var hover = false
+    var body: some View {
+        Button { store.finishWizard() } label: {
+            Text("Пропустить").font(.system(size: 13))
+                .foregroundStyle(hover ? Palette.silver : Palette.silverDim)
+                .padding(.horizontal, 8).padding(.vertical, 6)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help("Открыть программу без настройки — подключиться можно позже")
+    }
+}
+
+// MARK: - Шаг 1. Прокси
+
+struct WizardProxyStep: View {
+    @Environment(Store.self) private var store
+    var next: () -> Void
+
+    @State private var input = ""
+    @State private var check: ProxyProbe.Result?
+    @State private var checking = false
+    @State private var checkTask: Task<Void, Never>?
+
+    private var parsed: ProxySettings? { ProxyParser.parse(input) }
+    private var hasInput: Bool { !input.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    var body: some View {
+        WizardStepFrame {
+            WizardTitle(title: "Вставьте прокси",
+                        sub: "SOCKS5 от продавца — строкой целиком, в любом из обычных форматов. Дальше всё настроится само.")
+            InputField("1.2.3.4:1080:логин:пароль", text: $input)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14, design: .monospaced))
+                .foregroundStyle(Palette.fg)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(Palette.fieldOnBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(hasInput && parsed == nil ? Palette.warn.opacity(0.7) : Palette.fieldBorder, lineWidth: 1.2))
+                .padding(.top, 20)
+                .onSubmit(submit)
+                .onChange(of: input) { _, _ in scheduleCheck() }
+
+            Group {
+                if hasInput {
+                    if let p = parsed { parsedCard(p) } else {
+                        Text("Не получилось разобрать. Подойдёт, например, 1.2.3.4:1080:login:pass или socks5://login:pass@1.2.3.4:1080")
+                            .font(.system(size: 12)).foregroundStyle(Palette.warn)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .padding(.top, 12)
+        } footer: {
+            SkipButton()
+            Spacer()
+            Button(action: submit) {
+                HStack(spacing: 6) { Text("Дальше"); Image(systemName: "arrow.right") }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(parsed == nil)
+            .keyboardShortcut(.defaultAction)
+        }
+        .onAppear {
+            if !store.draft.proxy.server.isEmpty {
+                let p = store.draft.proxy
+                input = p.username.isEmpty ? "\(p.server):\(p.port)" : "\(p.server):\(p.port):\(p.username):\(p.password)"
+            }
+        }
+    }
+
+    private func parsedCard(_ p: ProxySettings) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+                GridRow {
+                    label("Адрес"); value(p.server)
+                    label("Порт"); value(String(p.port))
+                }
+                GridRow {
+                    label("Логин"); value(p.username.isEmpty ? "—" : p.username)
+                    label("Пароль")
+                    if p.password.isEmpty {
+                        Text(p.username.isEmpty ? "—" : "пусто").font(.system(size: 12))
+                            .foregroundStyle(p.username.isEmpty ? Palette.silverFaint : Palette.warn)
+                    } else { value("····") }
+                }
+            }
+            Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 1)
+            HStack(spacing: 8) {
+                if checking {
+                    ProgressView().controlSize(.mini)
+                    Text("Проверяю, отвечает ли прокси…").font(.system(size: 12)).foregroundStyle(Palette.silverDim)
+                } else if let c = check {
+                    Image(systemName: c.ok ? "checkmark.circle" : "exclamationmark.circle")
+                        .foregroundStyle(c.ok ? Palette.ok : Palette.warn)
+                    Text(c.ok ? "Прокси отвечает, Anthropic доступен" : c.message)
+                        .font(.system(size: 12)).foregroundStyle(c.ok ? Palette.silver : Palette.warn)
+                    if let ms = c.millis {
+                        Text("· \(ms) мс").font(.system(size: 12).monospacedDigit()).foregroundStyle(Palette.silverFaint)
+                    }
+                }
+            }
+            .frame(minHeight: 18)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Palette.border))
+    }
+
+    private func label(_ s: String) -> some View {
+        Text(s).font(.system(size: 12)).foregroundStyle(Palette.silverFaint)
+    }
+    private func value(_ s: String) -> some View {
+        Text(s).font(.system(size: 12, design: .monospaced)).foregroundStyle(Palette.fg).lineLimit(1)
+    }
+
+    /// Быстрая проверка с задержкой 0,7 с; не блокирует «Дальше» — настоящая будет на шаге настройки.
+    private func scheduleCheck() {
+        checkTask?.cancel()
+        check = nil
+        guard let p = parsed, !snapshotMode else { checking = false; return }
+        checking = true
+        checkTask = Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            let r = await ProxyProbe.check(p)
+            guard !Task.isCancelled else { return }
+            check = r
+            checking = false
+        }
+    }
+
+    private func submit() {
+        guard let p = parsed else { return }
+        checkTask?.cancel()
+        store.draft.proxy = p
+        next()
+    }
+}
+
+// MARK: - Шаг 2. Приложения
+
+struct WizardAppsStep: View {
+    @Environment(Store.self) private var store
+    var back: () -> Void
+    var next: () -> Void
+
+    var body: some View {
+        @Bindable var store = store
+        WizardStepFrame {
+            WizardTitle(title: "Что пустить через прокси",
+                        sub: "Запросы к Anthropic идут через прокси всегда, из любой программы. Здесь — приложения, весь трафик которых тоже пойдёт через прокси. Остальное — напрямую.")
+            Card(padding: 0) {
+                AppRow(icon: .app("/Applications/Visual Studio Code.app"), title: "Visual Studio Code",
+                       detail: "Всё приложение, включая расширения", isOn: $store.draft.apps.vscode)
+                CardDivider()
+                AppRow(icon: .app("/Applications/Visual Studio Code.app"), title: "Claude Code для VS Code",
+                       detail: "Только расширение Anthropic", isOn: $store.draft.apps.claude_code_vscode)
+                CardDivider()
+                AppRow(icon: .app("/Applications/Claude.app"), title: "Claude Desktop",
+                       detail: "Включая режим Code", isOn: $store.draft.apps.claude_desktop)
+                CardDivider()
+                AppRow(icon: .symbol("chevron.left.forwardslash.chevron.right"), title: "Claude Code CLI",
+                       detail: "Команда claude в терминале", isOn: $store.draft.apps.claude_code_cli)
+                CardDivider()
+                AppRow(icon: .app("/System/Applications/Utilities/Terminal.app"), title: "Терминал",
+                       detail: "Всё, что запущено из zsh: git, curl, node", isOn: $store.draft.apps.terminal)
+            }
+            .padding(.top, 20)
+            Text("Список можно поменять потом в разделе «Приложения».")
+                .font(.system(size: 12)).foregroundStyle(Palette.silverFaint).padding(.top, 12)
+        } footer: {
+            Button("Назад", action: back).buttonStyle(SecondaryButtonStyle(tint: Palette.silverDim))
+            SkipButton()
+            Spacer()
+            Button(action: next) {
+                HStack(spacing: 6) { Text("Настроить"); Image(systemName: "arrow.right") }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+}
+
+// MARK: - Шаг 3. Настройка (идёт сама)
+
+struct WizardInstallStep: View {
+    @Environment(Store.self) private var store
+    var back: () -> Void
+    var done: () -> Void
+    @State private var started = false
+
+    private var failed: Bool {
+        store.busy == nil && store.phases.values.contains { if case .err = $0 { true } else { false } }
+    }
+
+    var body: some View {
+        WizardStepFrame {
+            WizardTitle(title: failed ? "Настройка не закончилась" : "Настраиваю всё сам",
+                        sub: failed ? "Причина — ниже. Проверьте прокси или просто повторите."
+                                    : "Обычно меньше минуты. macOS один раз спросит пароль администратора — это для ядра и kill switch.")
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(Store.SetupPhase.allCases.enumerated()), id: \.element) { i, phase in
+                    PhaseRow(phase: phase, state: store.phases[phase] ?? .pending,
+                             isLast: i == Store.SetupPhase.allCases.count - 1)
+                }
+            }
+            .padding(.top, 22)
+        } footer: {
+            if failed {
+                Button("Назад", action: back).buttonStyle(SecondaryButtonStyle(tint: Palette.silverDim))
+                SkipButton()
+                Spacer()
+                Button("Повторить") { run() }.buttonStyle(PrimaryButtonStyle())
+            } else {
+                Spacer()
+                if store.busy == "connect" {
+                    ProgressView().controlSize(.small)
+                }
+            }
+        }
+        .onAppear {
+            guard !started, !snapshotMode else { return }
+            started = true
+            run()
+        }
+    }
+
+    private func run() {
+        Task {
+            if await store.runSetup() { done() }
+        }
+    }
+}
+
+struct PhaseRow: View {
+    var phase: Store.SetupPhase
+    var state: Store.PhaseState
+    var isLast: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(spacing: 0) {
+                marker.frame(width: 18, height: 18)
+                if !isLast {
+                    Rectangle().fill(lineColor).frame(width: 2).frame(minHeight: 12)
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(phase.label).font(.system(size: 13.5, weight: state == .run ? .medium : .regular))
+                    .foregroundStyle(textColor)
+                switch state {
+                case .err(let m): note(m, Palette.loss)
+                case .warn(let m): note(m, Palette.warn)
+                case .skip: note(skipText, Palette.silverFaint)
+                default: EmptyView()
+                }
+            }
+            .padding(.bottom, isLast ? 0 : 8)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func note(_ s: String, _ c: Color) -> some View {
+        Text(s).font(.system(size: 12)).foregroundStyle(c).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var skipText: String {
+        switch phase {
+        case .vpn: "Не найдено — пропускаю"
+        case .core: "Уже установлено"
+        case .terminal: "Терминал не выбран"
+        default: "Пропущено"
+        }
+    }
+
+    @ViewBuilder private var marker: some View {
+        switch state {
+        case .pending: Circle().strokeBorder(Palette.borderStrong, lineWidth: 2)
+        case .run: ProgressView().controlSize(.small)
+        case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.ok)
+        case .skip: Image(systemName: "minus.circle").foregroundStyle(Palette.silverFaint)
+        case .warn: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.warn)
+        case .err: Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.loss)
+        }
+    }
+
+    private var lineColor: Color {
+        switch state {
+        case .ok, .skip, .warn: Palette.accentDim
+        default: Palette.border
+        }
+    }
+
+    private var textColor: Color {
+        switch state {
+        case .pending: Palette.silverFaint
+        case .run: Palette.fg
+        default: Palette.silver
+        }
+    }
+}
+
+// MARK: - Шаг 4. Готово
+
+struct WizardDoneStep: View {
+    @Environment(Store.self) private var store
+
+    var body: some View {
+        let blocked = store.blockedByVPN
+        WizardStepFrame {
+            WizardTitle(title: blocked == nil ? "Всё работает" : "Почти готово",
+                        sub: blocked == nil
+                            ? "Anthropic и выбранные приложения ходят через прокси, остальное — напрямую. Откройте новое окно терминала, чтобы он тоже пошёл через туннель."
+                            : "Всё установлено, но трафик сейчас держит другой VPN (\(blocked!), например Happ). Выключите его сами и нажмите «Включить туннель». Kill switch уже работает.")
+
+            HStack(spacing: 0) {
+                RouteNode(icon: "laptopcomputer", label: "Этот компьютер")
+                RouteLine(active: blocked == nil)
+                RouteNode(icon: "point.3.connected.trianglepath.dotted",
+                          label: store.saved.proxy.server.isEmpty ? "Прокси" : store.saved.proxy.server)
+                RouteLine(active: blocked == nil)
+                RouteNode(icon: "sparkle", label: "Anthropic")
+            }
+            .padding(.vertical, 22).padding(.horizontal, 20)
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: Radius.card))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Palette.border))
+            .padding(.top, 22)
+
+            VStack(alignment: .leading, spacing: 14) {
+                CheckRow(tone: store.killSwitchOn ? .ok : .bad,
+                         title: store.killSwitchOn ? "Kill switch включён" : "Kill switch не активен",
+                         detail: "К Anthropic с вашего IP не уйдёт ни один запрос, даже если туннель упадёт")
+                CheckRow(tone: blocked == nil ? .ok : .warn,
+                         title: blocked == nil ? "Туннель поднят" : "Туннель ждёт, пока выключат другой VPN",
+                         detail: blocked == nil ? "После перезагрузки поднимется сам"
+                                                : "Поднимется по кнопке или сам при следующем запуске, если другой VPN будет выключен")
+                if let p = store.lastProbe, let ms = p.millis {
+                    CheckRow(tone: .ok, title: "Прокси отвечает", detail: "До api.anthropic.com через прокси — \(ms) мс")
+                }
+            }
+            .padding(.top, 20)
+        } footer: {
+            Spacer()
+            if blocked != nil {
+                Button(store.busy == "connect" ? "Включаю…" : "Включить туннель") { store.connect() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(store.busy != nil)
+            }
+            Button("Открыть Lumen") { store.finishWizard() }
+                .buttonStyle(PrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+        }
+    }
+}
+
+struct RouteNode: View {
+    var icon: String
+    var label: String
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 15, weight: .medium))
+                .foregroundStyle(Palette.accent)
+                .frame(width: 38, height: 38)
+                .background(Palette.surface2, in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Palette.borderStrong))
+            Text(label).font(.system(size: 12)).foregroundStyle(Palette.silver).lineLimit(1)
+        }
+        .frame(maxWidth: 140)
+    }
+}
+
+struct RouteLine: View {
+    var active: Bool
+    var body: some View {
+        Rectangle().fill(active ? Palette.accentDim : Palette.border)
+            .frame(height: 2).frame(maxWidth: .infinity)
+            .padding(.bottom, 20)
+    }
+}

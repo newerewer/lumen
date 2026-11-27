@@ -1,0 +1,174 @@
+#!/bin/bash
+# lumen: управление ядром (sing-box TUN + pf kill switch). Выполняется от root.
+# Ставится в /Library/PrivilegedHelperTools/local.lumen.ctl (root:wheel 755);
+# пользователь вызывает его через sudo без пароля (только этот файл, см. install.sh).
+#
+#   ctl apply       собрать конфиг из ~/Library/Application Support/Lumen/settings.json
+#   ctl start       поднять туннель (откажет, если трафик уже держит другой VPN, например Happ)
+#   ctl stop        опустить туннель (kill switch для Anthropic остаётся)
+#   ctl status      состояние в JSON
+#   ctl killswitch  привести pf-правило в порядок (вызывает служба раз в 30 с)
+set -u
+set -o pipefail
+# sudo на macOS сохраняет HOME пользователя: без сброса jq от root прочитал бы ~/.jq пользователя.
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+export HOME=/var/root
+unset MAIL TZ JQ_COLORS
+umask 022
+
+DATA="/Library/Application Support/Lumen"
+SINGBOX="$DATA/sing-box"
+CONFIG="$DATA/config.json"
+RENDER="$DATA/render.jq"
+PLIST="$DATA/local.lumen.singbox.plist"
+ACTIVE="$DATA/active"
+LOG="$DATA/sing-box.log"
+LABEL="local.lumen.singbox"
+TUN_IF="utun199"
+TERM_PORT=20807
+ANCHOR="com.apple/lumen"
+PF_TOKEN="$DATA/pf.token"
+ANTH_IPS="160.79.104.0/21 153.61.208.0/20 153.61.224.0/22 2607:6bc0::/48"
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || die "ctl должен выполняться от root (через sudo)"
+
+jq_() { HOME=/var/empty /usr/bin/jq "$@"; }
+json_str() { jq_ -Rn --arg s "$1" '$s'; }
+
+user_home() {
+  [ -n "${SUDO_USER:-}" ] || die "запускайте через sudo от имени пользователя"
+  case "$SUDO_USER" in *[!A-Za-z0-9._-]*|"") die "некорректное имя пользователя" ;; esac
+  dscl -plist . -read "/Users/$SUDO_USER" NFSHomeDirectory 2>/dev/null \
+    | plutil -extract 'dsAttrTypeStandard:NFSHomeDirectory.0' raw -o - - 2>/dev/null
+}
+
+singbox_loaded() { launchctl print "system/$LABEL" >/dev/null 2>&1; }
+tun_up() { ifconfig "$TUN_IF" >/dev/null 2>&1; }
+
+# Интерфейс, через который сейчас идёт интернет-трафик (по маршруту до 1.1.1.1).
+egress_if() { route -n get 1.1.1.1 2>/dev/null | awk '/interface:/{print $2}'; }
+
+other_vpn_if() {
+  local i; i="$(egress_if)"
+  case "$i" in utun*) [ "$i" != "$TUN_IF" ] && echo "$i" ;; esac
+}
+
+# ---------------------------------------------------------------- kill switch
+# Физические интерфейсы (Wi-Fi, Ethernet, мосты). Туннели utun/ipsec/ppp сюда не входят:
+# через них к Anthropic можно, нельзя только напрямую.
+phys_ifs() { ifconfig -l | tr ' ' '\n' | grep -E '^(en|bridge)[0-9]+$' | tr '\n' ' '; }
+
+ks_rules() {
+  local ifs; ifs="$(phys_ifs)"
+  [ -n "$ifs" ] || return 1
+  cat <<EOF
+table <lumen_anthropic> const { $(echo $ANTH_IPS | tr ' ' ',') }
+block return out quick on { $ifs} to <lumen_anthropic>
+EOF
+}
+
+ks_state() {
+  local enabled=false loaded=false hooked=false
+  pfctl -s info 2>/dev/null | grep -q 'Status: Enabled' && enabled=true
+  pfctl -a "$ANCHOR" -s rules 2>/dev/null | grep -q 'lumen_anthropic' && loaded=true
+  pfctl -s rules 2>/dev/null | grep -q 'anchor "com.apple/\*"' && hooked=true
+  printf '{"pf_enabled":%s,"rules_loaded":%s,"anchor_hooked":%s}' "$enabled" "$loaded" "$hooked"
+}
+
+cmd_killswitch() {
+  # После перезагрузки или падения ядра метка «туннель включён» не должна ломать терминал.
+  singbox_loaded || rm -f "$ACTIVE"
+
+  # Точка com.apple/* в основном наборе правил нужна, чтобы наш якорь вообще проверялся.
+  # Загружаем /etc/pf.conf, только если основной набор пуст: чужие правила не затираем.
+  if ! pfctl -s rules 2>/dev/null | grep -q 'anchor "com.apple/\*"'; then
+    if [ -z "$(pfctl -s rules 2>/dev/null)" ]; then
+      pfctl -q -f /etc/pf.conf 2>/dev/null || echo "не удалось загрузить /etc/pf.conf" >&2
+    else
+      echo "основной набор pf принадлежит другой программе и не подключает com.apple/*" >&2
+    fi
+  fi
+  local rules; rules="$(ks_rules)" || die "не найдено физических интерфейсов"
+  printf '%s\n' "$rules" | pfctl -q -a "$ANCHOR" -f - || die "pf не принял правила kill switch"
+  # Держим свою ссылку на pf (-E): чужой `pfctl -X <свой токен>` его не выключит.
+  if ! pfctl -s info 2>/dev/null | grep -q 'Status: Enabled' || [ ! -s "$PF_TOKEN" ]; then
+    pfctl -E 2>&1 | awk '/Token/{print $NF}' > "$PF_TOKEN.tmp" && mv -f "$PF_TOKEN.tmp" "$PF_TOKEN"
+  fi
+  local st; st="$(ks_state)"
+  case "$st" in
+    *'"pf_enabled":true'*'"rules_loaded":true'*'"anchor_hooked":true'*) echo "$st" ;;
+    *) echo "$st"; die "kill switch не активен" ;;
+  esac
+}
+
+# --------------------------------------------------------------------- apply
+cmd_apply() {
+  local home settings tmp
+  home="$(user_home)"
+  [ -n "$home" ] && [ -d "$home" ] || die "не найден домашний каталог"
+  settings="$home/Library/Application Support/Lumen/settings.json"
+  # Файл читается с правами пользователя: root не открывает то, что пользователю недоступно.
+  tmp="$(mktemp "$DATA/config.XXXXXX")" || die "mktemp"
+  chmod 600 "$tmp"
+  local raw
+  raw="$(sudo -u "$SUDO_USER" /bin/cat "$settings")" || { rm -f "$tmp"; die "не удалось прочитать $settings"; }
+  if ! printf '%s' "$raw" | jq_ -f "$RENDER" --arg home "$home" --argjson port "$TERM_PORT" > "$tmp"; then
+    rm -f "$tmp"; die "настройки не прошли проверку"
+  fi
+  if ! "$SINGBOX" check -c "$tmp" >&2; then
+    rm -f "$tmp"; die "sing-box отклонил конфиг"
+  fi
+  mv -f "$tmp" "$CONFIG" || { rm -f "$tmp"; die "не удалось записать конфиг"; }
+  chown root:wheel "$CONFIG"
+  if singbox_loaded; then launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true; fi
+  echo '{"applied":true}'
+}
+
+# --------------------------------------------------------------------- start/stop
+cmd_start() {
+  [ -f "$CONFIG" ] || die "конфиг не собран: сначала ctl apply"
+  if ! tun_up; then
+    local other; other="$(other_vpn_if)"
+    [ -z "$other" ] || die "трафик уже держит другой VPN (интерфейс $other, например Happ). Выключите его сами и повторите."
+  fi
+  cmd_killswitch >/dev/null || die "kill switch не активен: туннель не поднимаю"
+  if singbox_loaded; then
+    launchctl kickstart "system/$LABEL" >/dev/null 2>&1 || true
+  else
+    launchctl bootstrap system "$PLIST" || die "launchd не запустил sing-box"
+  fi
+  local i=0
+  while [ $i -lt 20 ]; do tun_up && break; sleep 0.5; i=$((i + 1)); done
+  if ! tun_up; then
+    launchctl bootout "system/$LABEL" >/dev/null 2>&1 || true
+    die "туннель не поднялся. Хвост журнала: $(tail -5 "$LOG" 2>/dev/null | tr '\n' ' ')"
+  fi
+  : > "$ACTIVE"; chmod 644 "$ACTIVE"
+  cmd_status
+}
+
+cmd_stop() {
+  rm -f "$ACTIVE"
+  launchctl bootout "system/$LABEL" >/dev/null 2>&1 || true
+  cmd_status
+}
+
+cmd_status() {
+  local running=false tun=false active=false other
+  singbox_loaded && running=true
+  tun_up && tun=true
+  [ -e "$ACTIVE" ] && [ "$running" = true ] && active=true
+  other="$(other_vpn_if)"
+  printf '{"running":%s,"tun_up":%s,"active":%s,"tun_if":"%s","term_port":%s,"egress_if":%s,"other_vpn_if":%s,"killswitch":%s}\n' \
+    "$running" "$tun" "$active" "$TUN_IF" "$TERM_PORT" "$(json_str "$(egress_if)")" "$(json_str "$other")" "$(ks_state)"
+}
+
+case "${1:-}" in
+  apply) cmd_apply ;;
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  status) cmd_status ;;
+  killswitch) cmd_killswitch ;;
+  *) die "использование: ctl apply|start|stop|status|killswitch" ;;
+esac

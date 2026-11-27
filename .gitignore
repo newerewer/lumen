@@ -1,0 +1,4 @@
+app/.build/
+app/build/
+dist/
+.DS_Store

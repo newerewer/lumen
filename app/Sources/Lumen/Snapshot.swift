@@ -1,0 +1,224 @@
+import AppKit
+import SwiftUI
+
+/// Снимки экранов для проверки вёрстки без запуска окна:
+///   LUMEN_SNAPSHOT_DIR=/path ./Lumen   → PNG каждой страницы в разных состояниях.
+/// Ядро и сеть не трогаются: состояние подставляется вручную.
+@MainActor
+enum Snapshot {
+    static func runIfRequested() {
+        guard let dir = ProcessInfo.processInfo.environment["LUMEN_SNAPSHOT_DIR"] else { return }
+        let out = URL(fileURLWithPath: dir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+        let ks = KillSwitchState(pf_enabled: true, rules_loaded: true, anchor_hooked: true)
+        let on = CoreStatus(running: true, tun_up: true, active: true, tun_if: "utun199", term_port: 20807,
+                            egress_if: "utun199", other_vpn_if: "", killswitch: ks)
+        let blocked = CoreStatus(running: false, tun_up: false, active: false, tun_if: "utun199", term_port: 20807,
+                                 egress_if: "utun226", other_vpn_if: "utun226", killswitch: ks)
+
+        var settings = TunnelSettings()
+        settings.proxy = ProxySettings(server: "203.0.113.10", port: 1080, username: "user", password: "secret")
+        settings.direct_domains = ["corp.example.com"]
+        settings.exclude_addresses = ["203.0.113.5/32", "198.51.100.7/32"]
+
+        let cases: [(String, Store.Page, CoreStatus?, Bool)] = [
+            ("overview-on", .overview, on, true),
+            ("overview-happ", .overview, blocked, true),
+            ("overview-notinstalled", .overview, nil, false),
+            ("proxy", .proxy, on, true),
+            ("apps", .apps, on, true),
+            ("killswitch", .killswitch, on, true),
+            ("settings", .settings, on, true),
+        ]
+        snapshotMode = true
+        do {
+            var parsedSettings = settings
+            parsedSettings.proxy.server = "203.0.113.10"
+            let w = Store(preview: parsedSettings)
+            w.coreInstalled = false
+            w.status = on
+            w.lastProbe = ProxyProbe.Result(ok: true, message: "", millis: 74)
+            for (name, step) in [("wizard-1-proxy", WizardView.Step.proxy), ("wizard-2-apps", .apps)] {
+                renderView(WizardView(step: step).environment(w), name, out)
+            }
+            w.phases = [.probe: .ok, .vpn: .ok, .core: .run, .apply: .pending, .terminal: .pending,
+                        .tunnel: .pending, .login: .pending]
+            renderView(WizardView(step: .install).environment(w), "wizard-3-install", out)
+            w.phases = [.probe: .ok, .vpn: .ok, .core: .ok, .apply: .ok, .terminal: .ok,
+                        .tunnel: .warn("Трафик держит другой VPN (utun226). Выключите его сами — туннель поднимется по кнопке"),
+                        .login: .ok]
+            renderView(WizardView(step: .install).environment(w), "wizard-3-install-happ", out)
+            renderView(WizardView(step: .done).environment(w), "wizard-4-done", out)
+            w.blockedByVPN = "utun226"
+            renderView(WizardView(step: .done).environment(w), "wizard-4-done-happ", out)
+        }
+        do {
+            let first = Store(preview: TunnelSettings())
+            first.hasSettings = false
+            first.coreInstalled = false
+            render(first, "first-run", out)
+        }
+        for (name, page, status, installed) in cases {
+            let store = Store(preview: settings)
+            store.page = page
+            store.status = status
+            store.coreInstalled = installed
+            store.terminalEnv = true
+            if name == "overview-on" {
+                store.lastProbe = ProxyProbe.Result(ok: true, message: "Прокси работает, api.anthropic.com доступен", millis: 74)
+                store.tunnelSince = Date().addingTimeInterval(-(7 * 3600 + 46 * 60))
+            }
+            render(store, name, out)
+        }
+        exit(0)
+    }
+
+    private static func renderView<V: View>(_ v: V, _ name: String, _ out: URL) {
+        let view = v.frame(width: 760, height: 640).environment(\.colorScheme, .dark)
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        guard let img = r.nsImage, let tiff = img.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: out.appendingPathComponent("\(name).png"))
+    }
+
+    private static func render(_ store: Store, _ name: String, _ out: URL) {
+        let view = SnapshotFrame { PageBody() }.environment(store)
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        guard let img = r.nsImage, let tiff = img.tiffRepresentation,
+              let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: out.appendingPathComponent("\(name).png"))
+    }
+}
+
+/// Снимок настоящего окна (с кнопками окна и полями ввода), без доступа к записи экрана:
+///   LUMEN_WINDOW_SHOT=/dir open -n "Lumen.app"  →  /dir/window-*.png, затем выход.
+/// Состояние подставляется вручную, ядро не опрашивается, файлы настроек не пишутся.
+struct WindowShot: NSViewRepresentable {
+    var store: Store
+    static var dir: String? { ProcessInfo.processInfo.environment["LUMEN_WINDOW_SHOT"] }
+
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        guard let dir = Self.dir else { return v }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(800))
+            guard let window = v.window else { exit(2) }
+            snapshotMode = true
+            window.setContentSize(NSSize(width: 900, height: 680))
+            let out = URL(fileURLWithPath: dir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+
+            var s = TunnelSettings()
+            s.proxy = ProxySettings(server: "203.0.113.10", port: 1080, username: "user", password: "secret")
+            let ks = KillSwitchState(pf_enabled: true, rules_loaded: true, anchor_hooked: true)
+
+            store.showWizard = true
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-wizard.png"))
+
+            // «Обзор»: не настроено → отключено → подключено.
+            store.showWizard = false
+            store.page = .overview
+            store.hasSettings = false
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-overview-noproxy.png"))
+            store.saved = s; store.draft = s; store.hasSettings = true; store.coreInstalled = true
+            store.status = CoreStatus(running: false, tun_up: false, active: false, tun_if: "utun199", term_port: 20807,
+                                      egress_if: "en0", other_vpn_if: "", killswitch: ks)
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-overview-off.png"))
+
+            store.saved = s; store.draft = s; store.hasSettings = true; store.coreInstalled = true
+            store.status = CoreStatus(running: true, tun_up: true, active: true, tun_if: "utun199", term_port: 20807,
+                                      egress_if: "utun199", other_vpn_if: "", killswitch: ks)
+            store.showWizard = false
+            do {
+                let c = window.standardWindowButton(.closeButton)
+                let f = c.flatMap { $0.superview?.convert($0.frame, to: nil) } ?? .zero
+                let info = "windowed toolbar=\(window.toolbar == nil ? "нет" : "есть") style=\(window.toolbarStyle.rawValue) " +
+                    "closeHidden=\(c?.isHidden ?? true) alpha=\(c?.alphaValue ?? -1) closeFrame=\(f) " +
+                    "titlebarHeight=\(window.frame.height - window.contentLayoutRect.height) winHeight=\(window.frame.height)"
+                try? info.write(to: out.appendingPathComponent("windowed.txt"), atomically: true, encoding: .utf8)
+            }
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            for page in [Store.Page.overview, .proxy, .apps, .settings] {
+                store.page = page
+                try? await Task.sleep(for: .milliseconds(500))
+                capture(window, out.appendingPathComponent("window-\(page.rawValue).png"))
+            }
+            NSApp.appearance = NSAppearance(named: .aqua)
+            for page in [Store.Page.overview, .proxy, .apps, .settings] {
+                store.page = page
+                try? await Task.sleep(for: .milliseconds(500))
+                capture(window, out.appendingPathComponent("window-\(page.rawValue)-light.png"))
+            }
+            store.showWizard = true
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-wizard-light.png"))
+
+            // Полноэкранный режим.
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            store.showWizard = false
+            store.page = .proxy
+            window.toggleFullScreen(nil)
+            try? await Task.sleep(for: .milliseconds(2500))
+            capture(window, out.appendingPathComponent("window-fullscreen.png"))
+            for page in [Store.Page.overview, .apps, .killswitch, .settings] {
+                store.page = page
+                try? await Task.sleep(for: .milliseconds(600))
+                capture(window, out.appendingPathComponent("window-fullscreen-\(page.rawValue).png"))
+            }
+            let close = window.standardWindowButton(.closeButton)
+            let info = "fullscreen=\(window.styleMask.contains(.fullScreen)) toolbar=\(window.toolbar == nil ? "нет" : "есть") " +
+                "closeHidden=\(close?.isHidden ?? true) titlebarHeight=\(window.frame.height - window.contentLayoutRect.height)"
+            try? info.write(to: out.appendingPathComponent("fullscreen.txt"), atomically: true, encoding: .utf8)
+            window.toggleFullScreen(nil)
+            try? await Task.sleep(for: .milliseconds(1500))
+            exit(0)
+        }
+        return v
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private func capture(_ window: NSWindow, _ url: URL) {
+        guard let frameView = window.contentView?.superview,
+              let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { return }
+        frameView.cacheDisplay(in: frameView.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+}
+
+/// Тот же макет, что RootView, но без ScrollView (ImageRenderer его не рисует).
+struct SnapshotFrame<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        HStack(spacing: 0) {
+            Sidebar().frame(height: 760 - 2 * Layout.inset)
+                .padding(.leading, Layout.inset).padding(.vertical, Layout.inset)
+            VStack(alignment: .leading, spacing: 20) { content }
+                .frame(maxWidth: 640)
+                .padding(.horizontal, 36).padding(.top, 44).padding(.bottom, 32)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .frame(width: 860, height: 760)
+        .background(AppBackground())
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+struct PageBody: View {
+    @Environment(Store.self) private var store
+    var body: some View {
+        switch store.page {
+        case .overview: OverviewPage()
+        case .proxy: ProxyPage()
+        case .apps: AppsPage()
+        case .killswitch: KillSwitchPage()
+        case .settings: SettingsPage()
+        }
+    }
+}

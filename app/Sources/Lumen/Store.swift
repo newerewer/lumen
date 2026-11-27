@@ -1,0 +1,351 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class Store {
+    enum Page: String, CaseIterable, Identifiable {
+        case overview, proxy, apps, killswitch, settings
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .overview: "Обзор"
+            case .proxy: "Прокси"
+            case .apps: "Приложения"
+            case .killswitch: "Kill switch"
+            case .settings: "Настройки"
+            }
+        }
+        var icon: String {
+            switch self {
+            case .overview: "house"
+            case .proxy: "globe"
+            case .apps: "square.grid.2x2"
+            case .killswitch: "shield.lefthalf.filled"
+            case .settings: "slider.horizontal.3"
+            }
+        }
+    }
+
+    var page: Page = .overview
+
+    /// Сохранённые настройки и черновик, который правят экраны.
+    var saved: TunnelSettings
+    var draft: TunnelSettings
+    var hasSettings: Bool
+
+    var coreInstalled = Core.isInstalled
+    var status: CoreStatus?
+    var statusError: String?
+    var lastProbe: ProxyProbe.Result?
+    var terminalEnv = Core.terminalEnvEnabled
+    var launchAtLogin = Core.launchAtLogin
+
+    var busy: String?          // что сейчас выполняется
+    var step: String?          // текущий шаг подключения, для подписи
+    var error: String?         // последняя ошибка действия
+    var notice: String?        // последнее успешное действие
+    var tunnelSince: Date?
+
+    /// Пользователь хочет, чтобы туннель был включён: поднимаем его при запуске приложения.
+    var autoConnect: Bool {
+        get { UserDefaults.standard.bool(forKey: "autoConnect") }
+        set { UserDefaults.standard.set(newValue, forKey: "autoConnect") }
+    }
+
+    @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var didAutoConnect = false
+
+    init() {
+        let loaded = TunnelSettings.load()
+        hasSettings = loaded != nil
+        let initial = loaded ?? TunnelSettings()
+        saved = initial
+        draft = initial
+        showWizard = !UserDefaults.standard.bool(forKey: "wizardDone")
+    }
+
+    /// Для снимков экранов: без чтения файлов и опроса ядра.
+    init(preview settings: TunnelSettings) {
+        hasSettings = true
+        saved = settings
+        draft = settings
+    }
+
+    var isDirty: Bool { draft != saved }
+
+    // MARK: производные состояния
+
+    enum TunnelState { case notInstalled, noProxy, off, starting, on, broken, blockedByVPN }
+
+    var tunnelState: TunnelState {
+        if busy == "connect" { return .starting }
+        if !hasSettings || saved.proxy.server.isEmpty { return .noProxy }
+        if !coreInstalled { return .notInstalled }
+        guard let s = status else { return .off }
+        if s.active && s.tun_up { return .on }
+        if s.active && !s.tun_up { return .broken }
+        if !s.other_vpn_if.isEmpty { return .blockedByVPN }
+        return .off
+    }
+
+    var killSwitchOn: Bool { status?.killswitch.active ?? false }
+
+    // MARK: опрос состояния
+
+    func startPolling() {
+        guard pollTask == nil else { return }
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refresh()
+                await self?.autoConnectOnce()
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    func refresh() async {
+        coreInstalled = Core.isInstalled
+        terminalEnv = Core.terminalEnvEnabled
+        launchAtLogin = Core.launchAtLogin
+        guard coreInstalled else { status = nil; return }
+        do {
+            let st = try await Core.status()
+            if st.tun_up && tunnelSince == nil { tunnelSince = Date() }
+            if !st.tun_up { tunnelSince = nil }
+            status = st
+            statusError = nil
+        } catch {
+            statusError = error.localizedDescription
+        }
+    }
+
+    /// После входа в систему (или перезапуска приложения) поднимаем туннель, если он был включён.
+    /// Без запросов пароля: если ядро требует переустановки, просто показываем кнопку.
+    private func autoConnectOnce() async {
+        guard !didAutoConnect else { return }
+        didAutoConnect = true
+        guard autoConnect, hasSettings, Core.isUpToDate, let s = status,
+              !s.tun_up, s.other_vpn_if.isEmpty, busy == nil else { return }
+        perform("connect") {
+            try await Core.ctl("start")
+            return nil
+        }
+    }
+
+    // MARK: действия
+
+    private func perform(_ name: String, _ work: @escaping () async throws -> String?) {
+        guard busy == nil else { return }
+        busy = name
+        error = nil
+        notice = nil
+        Task {
+            do {
+                notice = try await work()
+            } catch {
+                self.error = error.localizedDescription
+            }
+            busy = nil
+            step = nil
+            await refresh()
+        }
+    }
+
+    // MARK: подключение по фазам (его показывает мастер и кнопка «Подключить»)
+
+    enum SetupPhase: String, CaseIterable, Identifiable {
+        case probe, vpn, core, apply, terminal, tunnel, login
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .probe: "Проверяю прокси настоящим запросом к Anthropic"
+            case .vpn: "Ищу корпоративные VPN, чтобы их не задеть"
+            case .core: "Устанавливаю ядро и kill switch — macOS спросит пароль"
+            case .apply: "Применяю правила: что через прокси, что напрямую"
+            case .terminal: "Направляю терминал через туннель"
+            case .tunnel: "Поднимаю туннель"
+            case .login: "Включаю автозапуск при входе"
+            }
+        }
+    }
+
+    enum PhaseState: Equatable { case pending, run, ok, skip, warn(String), err(String) }
+
+    var phases: [SetupPhase: PhaseState] = [:]
+    /// Туннель не поднят, потому что трафик держит другой VPN (интерфейс). Всё остальное настроено.
+    var blockedByVPN: String?
+
+    /// Всё в одну кнопку: проверить прокси → поставить или обновить ядро → применить настройки → поднять туннель.
+    func connect() {
+        if isDirty || !hasSettings {
+            guard !draft.proxy.server.isEmpty else {
+                error = "Укажите прокси"
+                page = .proxy
+                return
+            }
+        }
+        guard busy == nil else { return }
+        Task { await runSetup() }
+    }
+
+    /// Возвращает true, если всё настроено (туннель может быть не поднят из-за другого VPN — см. blockedByVPN).
+    @discardableResult
+    func runSetup() async -> Bool {
+        guard busy == nil else { return false }
+        busy = "connect"
+        error = nil
+        notice = nil
+        blockedByVPN = nil
+        phases = Dictionary(uniqueKeysWithValues: SetupPhase.allCases.map { ($0, PhaseState.pending) })
+        defer { busy = nil; step = nil }
+
+        var current: SetupPhase = .probe
+        func begin(_ p: SetupPhase) { current = p; phases[p] = .run; step = p.label + "…" }
+
+        do {
+            begin(.probe)
+            var settings = draft
+            let probe = await ProxyProbe.check(settings.proxy)
+            lastProbe = probe
+            guard probe.ok else { throw Core.Failure(message: probe.message) }
+            phases[.probe] = .ok
+
+            // Серверы системных VPN (корпоративный IPSec и т. п.) не заворачиваем в туннель.
+            begin(.vpn)
+            var found = 0
+            for cidr in await Core.systemVPNServerAddresses() where !settings.exclude_addresses.contains(cidr) {
+                settings.exclude_addresses.append(cidr)
+                found += 1
+            }
+            try settings.save()
+            saved = settings
+            draft = settings
+            hasSettings = true
+            phases[.vpn] = found > 0 ? .ok : .skip
+
+            begin(.core)
+            let controllable = await Core.canControl()
+            if !Core.isUpToDate || !controllable {
+                try await Core.install()
+                phases[.core] = .ok
+            } else {
+                phases[.core] = .skip
+            }
+
+            begin(.apply)
+            try await Core.ctl("apply")
+            phases[.apply] = .ok
+
+            begin(.terminal)
+            try await Core.setTerminalEnv(settings.apps.terminal, directDomains: settings.direct_domains)
+            phases[.terminal] = settings.apps.terminal ? .ok : .skip
+
+            begin(.tunnel)
+            let st = try await Core.status()
+            if !st.tun_up && !st.other_vpn_if.isEmpty {
+                blockedByVPN = st.other_vpn_if
+                phases[.tunnel] = .warn("Трафик держит другой VPN (\(st.other_vpn_if)). Выключите его сами — туннель поднимется по кнопке")
+            } else {
+                try await Core.ctl("start")
+                phases[.tunnel] = .ok
+            }
+            autoConnect = true
+
+            begin(.login)
+            if !Core.launchAtLogin { Core.setLaunchAtLogin(true) }
+            phases[.login] = Core.launchAtLogin ? .ok : .warn("Не включилось, можно позже в «Настройках»")
+
+            notice = blockedByVPN == nil ? "Подключено" : nil
+            await refresh()
+            return true
+        } catch {
+            phases[current] = .err(error.localizedDescription)
+            self.error = error.localizedDescription
+            await refresh()
+            return false
+        }
+    }
+
+    // MARK: мастер первого запуска
+
+    var wizardDone: Bool {
+        get { UserDefaults.standard.bool(forKey: "wizardDone") }
+        set { UserDefaults.standard.set(newValue, forKey: "wizardDone") }
+    }
+    var showWizard = false
+    /// Окно развёрнуто на весь экран: кнопок окна в панели нет, отступ под них не нужен.
+    var isFullScreen = false
+
+    func finishWizard() {
+        wizardDone = true
+        showWizard = false
+        page = .overview
+    }
+
+    func disconnect() {
+        perform("stop") { [weak self] in
+            try await Core.ctl("stop")
+            await MainActor.run { self?.autoConnect = false }
+            return "Туннель выключен. Kill switch для Anthropic продолжает работать."
+        }
+    }
+
+    func toggleTunnel() {
+        switch tunnelState {
+        case .on, .broken: disconnect()
+        case .starting: break
+        default: connect()
+        }
+    }
+
+    /// Сохранить черновик и, если туннель уже настроен, применить.
+    func save() {
+        let draft = self.draft
+        perform("save") { [weak self] in
+            try draft.save()
+            await MainActor.run {
+                self?.saved = draft
+                self?.hasSettings = true
+            }
+            try await Core.setTerminalEnv(draft.apps.terminal, directDomains: draft.direct_domains)
+            guard Core.isInstalled, await Core.canControl() else { return "Сохранено" }
+            try await Core.ctl("apply")
+            return "Сохранено и применено"
+        }
+    }
+
+    func revert() { draft = saved }
+
+    func probe() {
+        let proxy = draft.proxy
+        perform("probe") { [weak self] in
+            let r = await ProxyProbe.check(proxy)
+            await MainActor.run { self?.lastProbe = r }
+            if !r.ok { throw Core.Failure(message: r.message) }
+            return nil
+        }
+    }
+
+    func reinstallCore() {
+        perform("install") {
+            try await Core.install()
+            if TunnelSettings.load() != nil { try await Core.ctl("apply") }
+            return "Ядро переустановлено"
+        }
+    }
+
+    func uninstallCore() {
+        perform("uninstall") { [weak self] in
+            try? await Core.setTerminalEnv(false, directDomains: [])
+            try await Core.uninstall()
+            await MainActor.run { self?.autoConnect = false }
+            return "Ядро удалено, kill switch снят"
+        }
+    }
+
+    func setLaunchAtLogin(_ on: Bool) {
+        Core.setLaunchAtLogin(on)
+        launchAtLogin = Core.launchAtLogin
+    }
+}
