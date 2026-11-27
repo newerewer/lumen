@@ -625,6 +625,8 @@ struct SettingsPage: View {
         VStack(alignment: .leading, spacing: 20) {
             PageHeader(title: "Настройки")
 
+            AboutCard()
+
             Columns {
             FormSection(title: "Оформление") {
                 FormRow(label: "Тема") {
@@ -670,15 +672,6 @@ struct SettingsPage: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Проверять IP выхода и его репутацию").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
                             Text("Через ваш прокси к ipinfo.io, claude.ai, proxycheck.io и ip-api.com — сервисы видят только адрес прокси. Смена страны и плохая репутация попадут в журнал")
-                                .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .toggleStyle(BrandToggleStyle())
-                    CardDivider()
-                    Toggle(isOn: Binding(get: { store.updateCheckOn }, set: { store.setUpdateCheck($0) })) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Проверять обновления").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
-                            Text("Раз в 12 часов — последний релиз на GitHub. Сейчас версия \(Updater.currentVersion)")
                                 .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
                         }
                     }

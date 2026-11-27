@@ -207,7 +207,8 @@ struct WindowShot: NSViewRepresentable {
             store.status?.exit = ExitInfo(ip: "203.0.113.10", country: "NL", city: "Amsterdam", org: "AS64500 Example", t: now - 300)
             store.status?.proxy_state = "ok"
             store.status?.has_backup = true
-            store.update = Updater.Release(version: "0.4.0", page: URL(string: "https://github.com/newerewer/lumen/releases")!)
+            store.update = Updater.Release(version: "0.4.0", page: URL(string: "https://github.com/newerewer/lumen/releases")!,
+                                           dmg: URL(string: "https://github.com/newerewer/lumen/releases/download/v0.4.0/Lumen-0.4.0-arm64.dmg"), sha: nil, notes: "")
             store.page = .overview
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-overview-exit.png"))
@@ -222,6 +223,17 @@ struct WindowShot: NSViewRepresentable {
             store.page = .settings
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-settings-toggles.png"))
+            store.update = Updater.Release(version: "0.4.0", page: URL(string: "https://github.com/newerewer/lumen/releases")!,
+                                           dmg: URL(string: "https://github.com/newerewer/lumen/releases/download/v0.4.0/Lumen-0.4.0-arm64.dmg"),
+                                           sha: nil, notes: "")
+            store.singboxVersion = "1.14.4"
+            store.coreUpToDate = false
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-settings-update.png"))
+            store.update = nil
+            store.coreUpToDate = true
+            try? await Task.sleep(for: .milliseconds(400))
+            capture(window, out.appendingPathComponent("window-settings-uptodate.png"))
             // Репутация IP: чистый адрес и плохой.
             store.events.insert(LumenEvent(t: now - 290, src: "core", lvl: "info", kind: "ip_trust",
                                            msg: "Репутация IP выхода 203.0.113.10 (NL): 95 из 100"), at: 0)

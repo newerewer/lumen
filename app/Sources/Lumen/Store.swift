@@ -65,6 +65,13 @@ final class Store {
     var ipChecking = false
     var update: Updater.Release?
     var updateCheckOn = Updater.enabled
+    var updateAutoInstall = Updater.autoInstall
+    var updateChecking = false
+    var updateStep: String?     // идёт установка: «Скачиваю…», «Проверяю…», «Устанавливаю…»
+    var updateError: String?
+    /// Ядро совпадает с тем, что внутри программы (после обновления Lumen — нет, пока его не переустановят).
+    var coreUpToDate = true
+    var singboxVersion: String?
 
     /// Пользователь хочет, чтобы туннель был включён: поднимаем его при запуске приложения.
     var autoConnect: Bool {
@@ -117,6 +124,9 @@ final class Store {
 
     func startPolling() {
         guard pollTask == nil else { return }
+        noteVersionChange()
+        refreshCoreFreshness()
+        Task { singboxVersion = await Updater.bundledSingBoxVersion() }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
@@ -164,18 +174,76 @@ final class Store {
         pollTick += 1
     }
 
-    func checkUpdates() async {
-        guard !snapshotMode, Updater.enabled, let r = await Updater.latest(),
-              Updater.isNewer(r.version, than: Updater.currentVersion), r.version != Updater.skipped else {
-            if !Updater.enabled { update = nil }
+    /// Автопроверка уважает «Пропустить эту версию», ручная — нет.
+    func checkUpdates(manual: Bool = false) async {
+        guard !snapshotMode, manual || Updater.enabled, !updateChecking, updateStep == nil else { return }
+        updateChecking = true
+        updateError = nil
+        defer { updateChecking = false }
+        guard let r = await Updater.latest() else {
+            if manual { updateError = "GitHub не ответил — попробуйте позже" }
+            return
+        }
+        Updater.checkedAt = Date()
+        guard Updater.isNewer(r.version, than: Updater.currentVersion), manual || r.version != Updater.skipped else {
+            update = nil
             return
         }
         update = r
+        // Автоустановка: только если программу можно заменить на месте и сейчас ничего не выполняется.
+        if !manual, Updater.autoInstall, Updater.canInstallInPlace, r.dmg != nil, busy == nil {
+            log("info", "app_update_auto", "Найдена версия \(r.version) — устанавливаю автоматически")
+            installUpdate()
+        }
     }
 
     func skipUpdate() {
         Updater.skipped = update?.version
         update = nil
+    }
+
+    func setAutoInstall(_ on: Bool) {
+        Updater.autoInstall = on
+        updateAutoInstall = on
+    }
+
+    /// Скачать, проверить и поставить новую версию, затем перезапустить Lumen.
+    /// Туннель и kill switch работают без программы — перезапуск защиту не прерывает.
+    func installUpdate() {
+        guard let r = update, updateStep == nil else { return }
+        updateError = nil
+        updateStep = "Готовлюсь…"
+        Task {
+            do {
+                try await Updater.install(r) { [weak self] s in self?.updateStep = s }
+                log("info", "app_updated", "Lumen \(r.version) установлен, перезапускаю")
+                updateStep = "Перезапускаю…"
+                try? await Task.sleep(for: .milliseconds(400))
+                Updater.relaunch()
+            } catch {
+                updateStep = nil
+                updateError = "Обновление не удалось: \(error.localizedDescription)"
+                log("bad", "app_update_failed", "Обновление до \(r.version) не удалось: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// После обновления — запись в журнал «Lumen обновлён: A → B».
+    private func noteVersionChange() {
+        guard !snapshotMode else { return }
+        let cur = Updater.currentVersion
+        let last = UserDefaults.standard.string(forKey: "lastVersion")
+        if let last, last != cur {
+            log(Updater.isNewer(cur, than: last) ? "ok" : "info", "app_version", "Lumen обновлён: \(last) → \(cur)")
+            if update?.version == cur { update = nil }
+        }
+        UserDefaults.standard.set(cur, forKey: "lastVersion")
+    }
+
+    /// Сверка ядра с программой: хэшируется и sing-box (~30 МБ), поэтому не на каждом опросе.
+    func refreshCoreFreshness() {
+        guard !snapshotMode else { return }
+        coreUpToDate = !Core.isInstalled || Core.isUpToDate
     }
 
     func setUpdateCheck(_ on: Bool) {
@@ -303,6 +371,7 @@ final class Store {
             }
             busy = nil
             step = nil
+            refreshCoreFreshness()
             await refresh()
             await refreshEvents()
         }

@@ -39,6 +39,7 @@ struct LumenApp: App {
             DiagramExport.runIfRequested()
             SocialExport.runIfRequested()
             ProbeCLI.runIfRequested()
+            UpdateCLI.runIfRequested()
             Snapshot.runIfRequested()
         }
     }
