@@ -15,6 +15,7 @@
 #   ctl proxy-check     сейчас проверить прокси и IP выхода (иначе служба делает это сама)
 #   ctl proxy-use main|backup   переключить выход на основной или запасной прокси
 #   ctl ip-check        оценить репутацию IP выхода (claude.ai, proxycheck.io, ip-api.com — через прокси)
+#   (ctl status отдаёт и счётчики трафика sing-box — из его Clash API на 127.0.0.1:20808)
 set -u
 set -o pipefail
 # sudo на macOS сохраняет HOME пользователя: без сброса jq от root прочитал бы ~/.jq пользователя.
@@ -55,6 +56,8 @@ TRUST="$DATA/iptrust.json"   # репутация IP выхода
 TRUST_EVERY=86400    # с; кроме этого — при смене IP выхода и по кнопке
 # Страны, где Claude недоступен: выход оттуда — гарантированные проблемы с аккаунтом.
 CLAUDE_BLOCKED_CC="BY CN CU HK IR KP MO RU SY VE"
+API_URL="http://127.0.0.1:20808"
+API_SECRET="$DATA/api.secret"  # секрет Clash API: только root
 ANTH_IPS="160.79.104.0/21 153.61.208.0/20 153.61.224.0/22 2607:6bc0::/48"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -104,6 +107,32 @@ health_save() {
 }
 
 singbox_pid() { launchctl print "system/$LABEL" 2>/dev/null | awk '$1 == "pid" { print $3; exit }'; }
+# ---------------------------------------------------------------- статистика трафика
+api_secret() {
+  if ! grep -qE '^[0-9a-f]{32}$' "$API_SECRET" 2>/dev/null; then
+    ( umask 077; head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$API_SECRET.tmp" ) && mv -f "$API_SECRET.tmp" "$API_SECRET"
+  fi
+  cat "$API_SECRET"
+}
+
+# Счётчики sing-box: всего с его запуска и по открытым соединениям — через прокси или напрямую.
+# Секрет передаётся curl через stdin. Нет ответа — null.
+api_stats() {
+  singbox_loaded && [ -s "$API_SECRET" ] || { echo null; return; }
+  local started out
+  started="$(stat -f %m "$ACTIVE" 2>/dev/null || echo 0)"
+  out="$(printf 'header = "Authorization: Bearer %s"\n' "$(cat "$API_SECRET")" \
+         | curl -q -s --max-time 1 -K - "$API_URL/connections" 2>/dev/null \
+         | jq_ -c --argjson started "$started" '
+             def n: if type == "number" and . >= 0 then floor else 0 end;
+             select(type == "object")
+             | {started: $started, up: (.uploadTotal | n), down: (.downloadTotal | n),
+                conns: [(.connections // [])[] | select(type == "object")
+                        | {i: ((.id // "") | tostring | .[0:40]), u: (.upload | n), d: (.download | n),
+                           p: ((.chains // []) | index("proxy") != null)}]}' 2>/dev/null)"
+  [ -n "$out" ] && echo "$out" || echo null
+}
+
 # ---------------------------------------------------------------- прокси: проверка и запасной
 has_backup() { [ -f "$CONFIG_BACKUP" ]; }
 proxy_active() {
@@ -638,7 +667,7 @@ render_to() {
   tmp="$(mktemp "$DATA/config.XXXXXX")" || die "mktemp"
   chmod 600 "$tmp"
   if ! printf '%s' "$APPLY_RAW" | jq_ -f "$RENDER" --arg home "$APPLY_HOME" --argjson port "$TERM_PORT" \
-       --arg which "$1" --arg data "$DATA" > "$tmp"; then
+       --arg which "$1" --arg data "$DATA" --arg api_secret "$(api_secret)" > "$tmp"; then
     rm -f "$tmp"; die "настройки не прошли проверку"
   fi
   if ! "$SINGBOX" check -c "$tmp" >&2; then
@@ -726,9 +755,9 @@ cmd_status() {
   tun_up && tun=true
   [ -e "$ACTIVE" ] && [ "$running" = true ] && active=true
   other="$(other_vpn_if)"
-  printf '{"running":%s,"tun_up":%s,"active":%s,"tun_if":"%s","term_port":%s,"egress_if":%s,"other_vpn_if":%s,"killswitch":%s,"proxy_active":"%s","has_backup":%s,"proxy_state":%s,"exit":%s,"trust":%s}\n' \
+  printf '{"running":%s,"tun_up":%s,"active":%s,"tun_if":"%s","term_port":%s,"egress_if":%s,"other_vpn_if":%s,"killswitch":%s,"proxy_active":"%s","has_backup":%s,"proxy_state":%s,"exit":%s,"trust":%s,"stats":%s}\n' \
     "$running" "$tun" "$active" "$TUN_IF" "$TERM_PORT" "$(json_str "$(egress_if)")" "$(json_str "$other")" "$(ks_state)" \
-    "$(proxy_active)" "$backup" "$(json_str "$H_PROXY")" "$exit_json" "$trust_json"
+    "$(proxy_active)" "$backup" "$(json_str "$H_PROXY")" "$exit_json" "$trust_json" "$(api_stats)"
 }
 
 case "${1:-}" in

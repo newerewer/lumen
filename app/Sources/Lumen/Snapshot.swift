@@ -262,6 +262,15 @@ struct WindowShot: NSViewRepresentable {
             capture(window, out.appendingPathComponent("window-ip-light.png"))
             NSApp.appearance = NSAppearance(named: .darkAqua)
             store.ping = PingResult(proxyMs: 38, claudeMs: 184, error: nil, at: Date())
+            var meterDemo = TrafficMeter()
+            let st0 = now - 361
+            meterDemo.feed(CoreStats(started: st0, up: 1_000, down: 2_000, conns: [.init(i: "a", u: 1_000, d: 2_000, p: true)]),
+                           at: Date(timeIntervalSince1970: now - 3))
+            meterDemo.feed(CoreStats(started: st0, up: 16_900_000, down: 4_830_000,
+                                     conns: [.init(i: "a", u: 16_850_000, d: 4_720_000, p: true)]),
+                           at: Date(timeIntervalSince1970: now))
+            store.traffic = meterDemo.value
+            store.status?.stats = CoreStats(started: st0, up: 16_900_000, down: 4_830_000, conns: [])
             store.page = .overview
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-overview-trust.png"))

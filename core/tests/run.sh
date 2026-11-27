@@ -78,6 +78,9 @@ case "\$url" in
     if [ -e "$T/st.trace" ]; then cat "$T/st.trace"
     else printf 'fl=1\nip=%s\nloc=%s\n' "\$host" "\$(cat "$T/st.cc.\$host" 2>/dev/null || echo NL)"; fi ;;
   https://proxycheck.io/v2/*) [ -e "$T/st.trust_on" ] || exit 7; cat "$T/st.pc" ;;
+  http://127.0.0.1:20808/connections)
+    printf '%s\n' "\$cfg" | grep -q "^header = \"Authorization: Bearer \$(cat "$D/api.secret")\"\$" || exit 22
+    cat "$T/st.clash" 2>/dev/null || exit 7 ;;
   http://ip-api.com/json/*) [ -e "$T/st.trust_on" ] || exit 7; cat "$T/st.ia" ;;
   https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-anthropic.srs)
     [ -e "$T/st.srs" ] || exit 22
@@ -160,6 +163,13 @@ check "geosite: DNS этих доменов — через прокси" \
   '[ "$(jq -r ".dns.rules[] | select(.rule_set == [\"geosite-anthropic\"]) | .server" "$T/r1.json")" = remote ]'
 check "geosite: правило Anthropic раньше «напрямую»" \
   '[ "$(jq ".direct_domains=[\"claude.ai\"]" "$EX" | render | jq "[.route.rules[] | (.rule_set // .domain_suffix // [] | tostring)] | (index(\"[\\\"geosite-anthropic\\\"]\") < index(\"[\\\"claude.ai\\\"]\"))")" = true ]'
+check "без секрета статистика выключена" '[ "$(jq -c .experimental "$T/r1.json")" = "{}" ]'
+check "с секретом — Clash API только на 127.0.0.1" \
+  '[ "$(render --arg api_secret 0123456789abcdef0123456789abcdef "$EX" | jq -r .experimental.clash_api.external_controller)" = 127.0.0.1:20808 ]'
+check "кривой секрет отклоняется" '! render --arg api_secret "x\" y" "$EX" >/dev/null 2>&1'
+if [ -n "${SINGBOX:-}" ]; then
+  check "sing-box check: со статистикой" 'render --arg api_secret 0123456789abcdef0123456789abcdef "$EX" > "$T/r3.json" && "$SINGBOX" check -c "$T/r3.json"'
+fi
 check "терминал выключен — вход term-in закрыт" \
   '[ "$(jq ".apps.terminal=false" "$EX" | render | jq -r ".route.rules[0].action")" = reject ]'
 if [ -n "${SINGBOX:-}" ]; then
@@ -277,6 +287,24 @@ ctl stop >/dev/null
 touch "$T/st.down.203.0.113.10"; ctl watch >/dev/null; ctl watch >/dev/null
 check "туннель выключен — прокси не проверяется" '[ "$(kinds)" = "tunnel_off " ]'
 rm -f "$T/st.down.203.0.113.10"
+
+# ------------------------------------------------------------------ статистика
+section "статистика трафика"
+cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1
+check "секрет API создан, только для root" '[ "$(stat -f %Lp "$D/api.secret" 2>/dev/null || stat -c %a "$D/api.secret")" = 600 ] && grep -qE "^[0-9a-f]{32}$" "$D/api.secret"'
+check "секрет попал в конфиг" '[ "$(jq -r .experimental.clash_api.secret "$D/config.json")" = "$(cat "$D/api.secret")" ]'
+old_secret="$(cat "$D/api.secret")"; ctl apply >/dev/null 2>&1
+check "повторный apply секрет не меняет" '[ "$(cat "$D/api.secret")" = "$old_secret" ]'
+check "туннель выключен — stats: null" '[ "$(ctl status | jq -c .stats)" = null ]'
+ctl start >/dev/null 2>&1
+printf '{"uploadTotal":1000,"downloadTotal":5000,"connections":[{"id":"a1","upload":300,"download":4000,"chains":["proxy"]},{"id":"b2","upload":"x","download":-5,"chains":["direct"]}]}' > "$T/st.clash"
+check "stats: итоги и соединения, мусор обнулён" \
+  '[ "$(ctl status | jq -c "[.stats.up, .stats.down, (.stats.conns|map([.u,.d,.p]))]")" = "[1000,5000,[[300,4000,true],[0,0,false]]]" ]'
+check "stats: время включения туннеля" '[ "$(ctl status | jq .stats.started)" -gt 0 ]'
+printf 'not json' > "$T/st.clash"
+check "API ответил мусором — null" '[ "$(ctl status | jq -c .stats)" = null ]'
+rm -f "$T/st.clash"
+ctl stop >/dev/null
 
 # ------------------------------------------------------------------ репутация IP
 section "служба: репутация IP выхода"

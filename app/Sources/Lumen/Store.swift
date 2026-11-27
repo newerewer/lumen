@@ -79,6 +79,10 @@ final class Store {
         didSet { UserDefaults.standard.set(autoConnect, forKey: "autoConnectOnLaunch") }
     }
 
+    /// Трафик для «Обзора» (из счётчиков sing-box в ctl status).
+    var traffic = Traffic()
+    @ObservationIgnored private var meter = TrafficMeter()
+
     /// Последний замер пинга.
     var ping: PingResult?
     var pinging = false
@@ -152,8 +156,14 @@ final class Store {
         guard coreInstalled else { status = nil; return }
         do {
             let st = try await Core.status()
-            if st.tun_up && tunnelSince == nil { tunnelSince = Date() }
-            if !st.tun_up { tunnelSince = nil }
+            if let s = st.stats {
+                meter.feed(s)
+                traffic = meter.value
+                tunnelSince = traffic.startedAt
+            } else {
+                if st.tun_up && tunnelSince == nil { tunnelSince = Date() }
+                if !st.tun_up { tunnelSince = nil }
+            }
             status = st
             statusError = nil
         } catch {

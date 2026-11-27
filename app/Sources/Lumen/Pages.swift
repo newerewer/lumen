@@ -109,6 +109,9 @@ struct OverviewPage: View {
                 InfoRow(icon: "list.bullet.rectangle", title: "Журнал", value: store.journalShort,
                         tone: store.journalTone) { store.page = .journal }
             }
+            if state == .on && store.status?.stats != nil {
+                StatsCard()
+            }
         }
     }
 
