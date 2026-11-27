@@ -346,3 +346,12 @@ footer .wrap.footer-note { display: block; }
 .site-footer .wrap.footer-top { display: grid; }
 .site-footer .wrap.footer-bottom { display: flex; }
 @media (max-width: 900px) { .site-footer .wrap.footer-top { grid-template-columns: 1fr; } }
+
+/* ── Хлебные крошки и градиентное слово в заголовках страниц ─────── */
+.crumbs { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; font-size: 14px; color: var(--faint); }
+.crumbs a { color: var(--dim); }
+.crumbs a:hover { color: var(--fg); text-decoration: none; }
+.crumbs svg { color: var(--faint); }
+.crumbs span { color: var(--silver); }
+.article h1 .grad, .faq-page h1 .grad { background: linear-gradient(90deg, var(--indigo), var(--accent), var(--cyan));
+  -webkit-background-clip: text; background-clip: text; color: transparent; }

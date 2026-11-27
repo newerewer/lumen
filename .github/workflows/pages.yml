@@ -25,6 +25,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Метка версии для стилей и скриптов
+        # Браузер кеширует файлы Pages на 10 минут: новая метка заставляет взять свежие style.css и download.js.
+        run: |
+          V="${GITHUB_SHA::7}"
+          sed -i -e "s#href=\"style.css\"#href=\"style.css?v=$V\"#" -e "s#src=\"download.js\"#src=\"download.js?v=$V\"#" site/*.html
+          grep -h -o 'style.css?v=[0-9a-f]*' site/*.html | sort -u
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
