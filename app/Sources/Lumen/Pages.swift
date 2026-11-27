@@ -78,8 +78,10 @@ struct OverviewPage: View {
                         mono: !store.saved.proxy.server.isEmpty) { store.page = .proxy }
                 RowDivider()
                 InfoRow(icon: "shield.lefthalf.filled", title: "Kill switch",
-                        value: store.killSwitchOn ? "Активен" : (store.coreInstalled ? "Не активен" : "Не установлен"),
-                        tone: store.killSwitchOn ? .ok : .bad) { store.page = .killswitch }
+                        value: store.killSwitchOn ? "Активен"
+                            : !store.coreInstalled ? "Не установлен"
+                            : store.killSwitchWanted ? "Не активен" : "Выключен",
+                        tone: store.killSwitchOn ? .ok : (store.killSwitchWanted ? .bad : .warn)) { store.page = .killswitch }
                 RowDivider()
                 InfoRow(icon: "square.grid.2x2", title: "Через прокси", value: appsCountText,
                         tone: state == .on ? .ok : .idle) { store.page = .apps }
@@ -428,21 +430,51 @@ struct SaveBar: View {
 
 struct KillSwitchPage: View {
     @Environment(Store.self) private var store
+    @State private var confirmOff = false
+
+    private var title: String {
+        if store.killSwitchOn { return "Kill switch включён" }
+        return store.coreInstalled && !store.killSwitchWanted ? "Kill switch выключен" : "Kill switch не активен"
+    }
 
     var body: some View {
         let ks = store.status?.killswitch
+        let wanted = store.killSwitchWanted
         VStack(alignment: .leading, spacing: 20) {
             HStack(spacing: 18) {
-                StatusOrb(tone: store.killSwitchOn ? .ok : .bad)
+                StatusOrb(tone: store.killSwitchOn ? .ok : (wanted ? .bad : .warn))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(store.killSwitchOn ? "Kill switch включён" : "Kill switch не активен")
+                    Text(title)
                         .font(.system(size: 28, weight: .bold)).foregroundStyle(Palette.fg)
-                    Text("запросы к Anthropic не уходят с вашего IP")
+                    Text(wanted ? "запросы к Anthropic не уходят с вашего IP"
+                                : "без туннеля запросы к Anthropic уйдут с вашего IP")
                         .font(.system(size: 14)).foregroundStyle(Palette.silverDim)
                 }
                 Spacer()
                 Button { Task { await store.refresh() } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(IconButtonStyle())
+            }
+
+            Card {
+                Toggle(isOn: Binding(get: { wanted }, set: { on in
+                    if on { store.setKillSwitch(true) } else { confirmOff = true }
+                })) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Блокировать прямой выход к Anthropic").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
+                        Text(store.coreInstalled
+                             ? "Правило pf работает, даже когда туннель выключен или упал"
+                             : "Переключатель заработает после установки ядра — при первом «Подключить»")
+                            .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(BrandToggleStyle())
+                .disabled(!store.coreInstalled || store.busy != nil)
+            }
+            .confirmationDialog("Выключить kill switch?", isPresented: $confirmOff) {
+                Button("Выключить", role: .destructive) { store.setKillSwitch(false) }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Пока туннель включён, Anthropic идёт через прокси. Но если выключить туннель или он упадёт, запросы к Anthropic уйдут с вашего настоящего IP.")
             }
 
             Columns {
@@ -463,9 +495,9 @@ struct KillSwitchPage: View {
                     Text("Как это работает").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.fg)
                     Group {
                         Text("• Первый слой — туннель: у трафика Anthropic и ваших приложений нет прямого пути. Прокси недоступен — соединение обрывается.")
-                        Text("• Второй слой — pf: прямой выход на IP Anthropic через Wi-Fi и Ethernet запрещён всегда, даже если туннель выключен или упал.")
+                        Text("• Второй слой — pf: прямой выход на IP Anthropic через Wi-Fi и Ethernet запрещён, даже если туннель выключен или упал.")
                         Text("• Через другие VPN-туннели (Happ, корпоративный) запросы проходят: запрещён только выход с вашего IP.")
-                        Text("• Выключить kill switch можно только удалив ядро в «Настройках».")
+                        Text("• Выключить kill switch можно переключателем выше. Удаление ядра в «Настройках» тоже его снимает.")
                     }
                     .font(.system(size: 13)).foregroundStyle(Palette.silver)
                     .fixedSize(horizontal: false, vertical: true)

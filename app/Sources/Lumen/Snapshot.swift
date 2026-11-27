@@ -149,6 +149,18 @@ struct WindowShot: NSViewRepresentable {
                 try? await Task.sleep(for: .milliseconds(500))
                 capture(window, out.appendingPathComponent("window-\(page.rawValue).png"))
             }
+            // Kill switch: включён и выключен переключателем.
+            store.page = .killswitch
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-killswitch.png"))
+            let onStatus = store.status
+            store.status?.killswitch = KillSwitchState(pf_enabled: false, rules_loaded: false, anchor_hooked: true, wanted: false)
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-killswitch-off.png"))
+            store.page = .overview
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-overview-ksoff.png"))
+            store.status = onStatus
             NSApp.appearance = NSAppearance(named: .aqua)
             for page in [Store.Page.overview, .proxy, .apps, .settings] {
                 store.page = page

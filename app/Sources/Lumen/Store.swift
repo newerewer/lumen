@@ -90,6 +90,8 @@ final class Store {
     }
 
     var killSwitchOn: Bool { status?.killswitch.active ?? false }
+    /// Пользователь не выключал kill switch (до установки ядра — тоже «да»).
+    var killSwitchWanted: Bool { status?.killswitch.isWanted ?? true }
 
     // MARK: опрос состояния
 
@@ -288,6 +290,16 @@ final class Store {
             try await Core.ctl("stop")
             await MainActor.run { self?.autoConnect = false }
             return "Туннель выключен. Kill switch для Anthropic продолжает работать."
+        }
+    }
+
+    /// Переключатель kill switch. Старое ядро таких команд не знает — сначала обновляем его (пароль администратора).
+    func setKillSwitch(_ on: Bool) {
+        perform(on ? "ks-on" : "ks-off") {
+            if !Core.isUpToDate { try await Core.install() }
+            try await Core.ctl(on ? "killswitch-on" : "killswitch-off")
+            return on ? "Kill switch включён: напрямую к Anthropic с вашего IP нельзя"
+                      : "Kill switch выключен. Без туннеля запросы к Anthropic уйдут с вашего IP"
         }
     }
 

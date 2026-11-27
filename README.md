@@ -246,6 +246,15 @@ Lumen работает через собственный туннельный и
 </details>
 
 <details>
+<summary><b>Можно ли выключить kill switch?</b></summary>
+<br/>
+
+Да: вкладка «Kill switch» → переключатель **«Блокировать прямой выход к Anthropic»**. Lumen переспросит — после
+выключения запросы к Anthropic без туннеля уйдут с вашего настоящего IP. Выбор сохраняется после перезагрузки;
+включается тем же переключателем.
+</details>
+
+<details>
 <summary><b>Терминал не идёт через прокси</b></summary>
 <br/>
 
@@ -414,6 +423,7 @@ cd app
 | `start` / `stop` | поднимает или опускает туннель (kill switch остаётся) |
 | `status` | состояние туннеля и kill switch в JSON |
 | `killswitch` | восстанавливает правило pf (его же раз в 10 секунд вызывает служба) |
+| `killswitch-on` / `killswitch-off` | включает или выключает kill switch; выбор хранится в файле `ks.off` |
 
 Журналы: `/Library/Application Support/Lumen/sing-box.log` и `killswitch.log` там же.
 </details>

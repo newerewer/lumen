@@ -7,7 +7,9 @@
 #   ctl start       поднять туннель (откажет, если трафик уже держит другой VPN, например Happ)
 #   ctl stop        опустить туннель (kill switch для Anthropic остаётся)
 #   ctl status      состояние в JSON
-#   ctl killswitch  привести pf-правило в порядок (вызывает служба раз в 30 с)
+#   ctl killswitch      привести pf-правило в порядок (вызывает служба раз в 10 с)
+#   ctl killswitch-on   включить kill switch (по умолчанию включён)
+#   ctl killswitch-off  выключить kill switch: правило снимается, служба его больше не ставит
 set -u
 set -o pipefail
 # sudo на macOS сохраняет HOME пользователя: без сброса jq от root прочитал бы ~/.jq пользователя.
@@ -28,6 +30,7 @@ TUN_IF="utun199"
 TERM_PORT=20807
 ANCHOR="com.apple/lumen"
 PF_TOKEN="$DATA/pf.token"
+KS_OFF="$DATA/ks.off"   # есть файл — пользователь выключил kill switch
 ANTH_IPS="160.79.104.0/21 153.61.208.0/20 153.61.224.0/22 2607:6bc0::/48"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -68,17 +71,34 @@ block return out quick on { $ifs} to <lumen_anthropic>
 EOF
 }
 
+ks_wanted() { [ ! -e "$KS_OFF" ]; }
+
+# Отдаём свою ссылку на pf: если его больше никто не держит, он выключится.
+ks_release_pf() {
+  [ -s "$PF_TOKEN" ] && pfctl -X "$(cat "$PF_TOKEN")" >/dev/null 2>&1
+  rm -f "$PF_TOKEN"
+}
+
 ks_state() {
-  local enabled=false loaded=false hooked=false
+  local enabled=false loaded=false hooked=false wanted=false
+  ks_wanted && wanted=true
   pfctl -s info 2>/dev/null | grep -q 'Status: Enabled' && enabled=true
   pfctl -a "$ANCHOR" -s rules 2>/dev/null | grep -q 'lumen_anthropic' && loaded=true
   pfctl -s rules 2>/dev/null | grep -q 'anchor "com.apple/\*"' && hooked=true
-  printf '{"pf_enabled":%s,"rules_loaded":%s,"anchor_hooked":%s}' "$enabled" "$loaded" "$hooked"
+  printf '{"pf_enabled":%s,"rules_loaded":%s,"anchor_hooked":%s,"wanted":%s}' "$enabled" "$loaded" "$hooked" "$wanted"
 }
 
 cmd_killswitch() {
   # После перезагрузки или падения ядра метка «туннель включён» не должна ломать терминал.
   singbox_loaded || rm -f "$ACTIVE"
+
+  # Пользователь выключил kill switch: снимаем правило и больше его не ставим.
+  if ! ks_wanted; then
+    pfctl -q -a "$ANCHOR" -F all >/dev/null 2>&1
+    ks_release_pf
+    ks_state; echo
+    return 0
+  fi
 
   # Точка com.apple/* в основном наборе правил нужна, чтобы наш якорь вообще проверялся.
   # Загружаем /etc/pf.conf, только если основной набор пуст: чужие правила не затираем.
@@ -101,6 +121,9 @@ cmd_killswitch() {
     *) echo "$st"; die "kill switch не активен" ;;
   esac
 }
+
+cmd_killswitch_on() { rm -f "$KS_OFF"; cmd_killswitch; }
+cmd_killswitch_off() { : > "$KS_OFF"; chmod 644 "$KS_OFF"; cmd_killswitch; }
 
 # --------------------------------------------------------------------- apply
 cmd_apply() {
@@ -132,7 +155,9 @@ cmd_start() {
     local other; other="$(other_vpn_if)"
     [ -z "$other" ] || die "трафик уже держит другой VPN (интерфейс $other, например Happ). Выключите его сами и повторите."
   fi
-  cmd_killswitch >/dev/null || die "kill switch не активен: туннель не поднимаю"
+  if ks_wanted; then
+    cmd_killswitch >/dev/null || die "kill switch не активен: туннель не поднимаю"
+  fi
   if singbox_loaded; then
     launchctl kickstart "system/$LABEL" >/dev/null 2>&1 || true
   else
@@ -170,5 +195,7 @@ case "${1:-}" in
   stop) cmd_stop ;;
   status) cmd_status ;;
   killswitch) cmd_killswitch ;;
-  *) die "использование: ctl apply|start|stop|status|killswitch" ;;
+  killswitch-on) cmd_killswitch_on ;;
+  killswitch-off) cmd_killswitch_off ;;
+  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off" ;;
 esac

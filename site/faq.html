@@ -107,14 +107,18 @@
     <h2>🛡 Kill switch</h2>
     <details data-t="kill" id="q8"><summary>Как работает kill switch?</summary><div>
       <p>Два слоя. В туннеле у трафика Anthropic нет прямого пути: прокси недоступен — соединение обрывается.
-        А файрвол macOS (pf) запрещает прямой выход на IP-адреса Anthropic через Wi-Fi и Ethernet всегда — даже
-        когда туннель выключен или упал.</p></div></details>
+        А файрвол macOS (pf) запрещает прямой выход на IP-адреса Anthropic через Wi-Fi и Ethernet — даже
+        когда туннель выключен или упал. Его можно выключить переключателем на вкладке «Kill switch».</p></div></details>
     <details data-t="kill" id="q9"><summary>Как проверить, что kill switch включён?</summary><div>
       <p>Раздел «Kill switch» в приложении: файрвол включён, точка подключения на месте, правило для Anthropic
         загружено — все три зелёные.</p></div></details>
     <details data-t="kill" id="q10"><summary>Почему Claude не работает, когда туннель выключен?</summary><div>
       <p>Так и задумано: kill switch не выпускает запросы к Anthropic с вашего IP. Включите туннель или другой VPN
         — через туннели запросы проходят.</p></div></details>
+    <details data-t="kill" id="q26"><summary>Можно ли выключить kill switch?</summary><div>
+      <p>Да: вкладка «Kill switch» → переключатель <b>«Блокировать прямой выход к Anthropic»</b>. Lumen переспросит —
+        после выключения запросы к Anthropic без туннеля уйдут с вашего настоящего IP. Выбор сохраняется после
+        перезагрузки; включается тем же переключателем.</p></div></details>
   </div>
 
   <div class="faq-group" data-group>

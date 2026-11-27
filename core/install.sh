@@ -5,8 +5,8 @@
 #   1. /Library/Application Support/Lumen/  — копия sing-box, render.jq, plist службы туннеля (всё root:wheel)
 #   2. /Library/PrivilegedHelperTools/local.lumen.ctl — скрипт управления (root:wheel 755)
 #   3. /etc/sudoers.d/local-lumen — вашему пользователю разрешён sudo без пароля ТОЛЬКО для ctl
-#   4. /Library/LaunchDaemons/local.lumen.killswitch.plist — служба kill switch: при загрузке и раз в 30 с
-#      держит pf-правило «к IP Anthropic напрямую нельзя» (через VPN-туннели можно), проверка раз в 10 с
+#   4. /Library/LaunchDaemons/local.lumen.killswitch.plist — служба kill switch: при загрузке и раз в 10 с
+#      держит pf-правило «к IP Anthropic напрямую нельзя» (через VPN-туннели можно); выключается через ctl killswitch-off
 # Туннель НЕ запускается. Happ, маршруты и DNS не трогаются.
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin

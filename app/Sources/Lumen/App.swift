@@ -339,7 +339,8 @@ struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(stateTitle(store.tunnelState)).font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(Palette.fg)
-                    Text(store.killSwitchOn ? "Kill switch для Anthropic включён" : "Kill switch не активен")
+                    Text(store.killSwitchOn ? "Kill switch для Anthropic включён"
+                         : (store.coreInstalled && !store.killSwitchWanted ? "Kill switch выключен" : "Kill switch не активен"))
                         .font(.system(size: 12))
                         .foregroundStyle(store.killSwitchOn ? Palette.ok : Palette.loss)
                 }

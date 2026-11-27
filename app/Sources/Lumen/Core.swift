@@ -91,7 +91,10 @@ struct KillSwitchState: Codable, Equatable {
     var pf_enabled: Bool
     var rules_loaded: Bool
     var anchor_hooked: Bool
+    /// Выбор пользователя; старое ядро это поле не присылает — значит, включён.
+    var wanted: Bool?
     var active: Bool { pf_enabled && rules_loaded && anchor_hooked }
+    var isWanted: Bool { wanted ?? true }
 }
 
 struct CoreStatus: Codable, Equatable {
