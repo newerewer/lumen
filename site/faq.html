@@ -14,9 +14,10 @@
   <div class="wrap">
     <a class="brand" href="./"><img src="assets/logo.png" alt="">Lumen</a>
     <nav>
+      <a href="./">Главная</a>
       <a href="./#how" class="hide-sm">Как работает</a>
       <a href="guide.html">Гайд</a>
-      <a href="faq.html" class="active">Вопросы</a>
+      <a href="faq.html" class="active" aria-current="page">Вопросы</a>
     </nav>
     <div class="search-box" role="search">
       <svg class="sb-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M10.68 11.74a6 6 0 1 1 1.06-1.06l3.04 3.04a.75.75 0 1 1-1.06 1.06l-3.04-3.04ZM11.5 7a4.5 4.5 0 1 0-9 0 4.5 4.5 0 0 0 9 0Z"/></svg>
@@ -32,7 +33,7 @@
 </header>
 
 <main class="faq-page">
-  <nav class="crumbs" aria-label="Навигация"><a href="./">Главная</a><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg><span aria-current="page">Вопросы</span></nav>
+  <nav class="crumbs" aria-label="Навигация" data-page="Вопросы"><a href="./">Главная</a><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg><span aria-current="page">Вопросы</span></nav>
     <h1>Частые <span class="grad">вопросы</span></h1>
   <p class="section-lead">Не нашли ответ — <a href="https://github.com/newerewer/lumen/issues/new">напишите на GitHub</a>.
     Если приложение показало ошибку, вставьте её текст в поиск.</p>
@@ -223,6 +224,7 @@
 
 <script src="download.js"></script>
 <script src="search.js"></script>
+<script src="crumbs.js"></script>
 <script>
 // Поиск и фильтр по темам. Без совпадений — подсказка написать на GitHub.
 (function () {

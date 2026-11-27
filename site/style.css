@@ -393,3 +393,11 @@ footer .wrap.footer-note { display: block; }
 .nav nav a.active::after { content: ""; position: absolute; left: 14px; right: 14px; bottom: -1px; height: 2px; border-radius: 2px;
   background: linear-gradient(90deg, var(--indigo), var(--accent), var(--cyan)); }
 @media (max-width: 620px) { .nav nav a { padding: 6px 9px; } }
+
+/* ── Крошки закреплены под шапкой и не уезжают при прокрутке ────── */
+.crumbs { position: sticky; top: 64px; z-index: 5; margin: 0 -12px 14px; padding: 10px 12px; flex-wrap: wrap; row-gap: 4px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px);
+  border-radius: 0 0 12px 12px; }
+.crumbs span[aria-current] { color: var(--fg); font-weight: 600; }
+.step, .faq-group details { scroll-margin-top: 120px; }
