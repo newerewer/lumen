@@ -1,6 +1,9 @@
 // Хлебные крошки показывают, где вы сейчас: на «Вопросах» — тему и открытый вопрос,
 // в гайде — шаг, который на экране. Крошки закреплены под шапкой и не уезжают при прокрутке.
 (function () {
+  // Метка версии из адреса самого скрипта: внутренние ссылки ведут на свежие страницы, а не на кеш браузера.
+  var V = ((document.currentScript && document.currentScript.src.match(/[?&]v=([0-9a-f]+)/)) || [])[1] || "";
+  function u(p) { return V ? p.replace(/^(\.\/|[a-z]+\.html)/, function (m) { return m + "?v=" + V; }) : p; }
   var nav = document.querySelector(".crumbs");
   if (!nav) return;
   var CH = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.75.75 0 0 1-1.06-1.06L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>';
@@ -10,8 +13,8 @@
   function clean(s) { return (s || "").replace(/^[^\wА-Яа-яЁё«]+/, "").replace(/^\d+\s*/, "").trim(); }
 
   function render(extra) {
-    var parts = ['<a href="./">Главная</a>'];
-    if (extra.length) parts.push('<a href="' + pageHref + '">' + page + "</a>");
+    var parts = ['<a href="' + u("./") + '">Главная</a>'];
+    if (extra.length) parts.push('<a href="' + u(pageHref) + '">' + page + "</a>");
     else parts.push('<span aria-current="page">' + page + "</span>");
     extra.forEach(function (e, i) {
       var last = i === extra.length - 1;

@@ -30,7 +30,10 @@ jobs:
         run: |
           V="${GITHUB_SHA::7}"
           sed -i -e "s#href=\"style.css\"#href=\"style.css?v=$V\"#" -e "s#src=\"\([a-z]*\)\.js\"#src=\"\1.js?v=$V\"#g" site/*.html
+          # Внутренние ссылки между страницами — тоже с меткой: переход открывает свежую страницу, а не кеш.
+          sed -i -E "s@href=\"(guide|faq)\.html([\"#])@href=\"\1.html?v=${V}\2@g; s@href=\"\./([\"#])@href=\"./?v=${V}\1@g" site/*.html
           grep -h -o '[a-z]*\.\(css\|js\)?v=[0-9a-f]*' site/*.html | sort -u
+          grep -h -o 'href="[a-z./]*?v=[0-9a-f]*' site/*.html | sort | uniq -c
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

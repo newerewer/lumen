@@ -1,6 +1,9 @@
 // Поиск по сайту в шапке: шаги гайда, вопросы и разделы главной.
 // Индекс строится из самих страниц при первом фокусе — отдельного файла поддерживать не нужно.
 (function () {
+  // Метка версии из адреса самого скрипта: внутренние ссылки ведут на свежие страницы, а не на кеш браузера.
+  var V = ((document.currentScript && document.currentScript.src.match(/[?&]v=([0-9a-f]+)/)) || [])[1] || "";
+  function u(p) { return V ? p.replace(/^(\.\/|[a-z]+\.html)/, function (m) { return m + "?v=" + V; }) : p; }
   var box = document.querySelector(".search-box");
   if (!box) return;
   var input = box.querySelector("input"), panel = box.querySelector(".search-results");
@@ -39,7 +42,7 @@
     if (loading) return loading;
     var pages = ["./", "guide.html", "faq.html"];
     loading = Promise.all(pages.map(function (p) {
-      return fetch(p).then(function (r) { return r.ok ? r.text() : ""; }).then(function (html) {
+      return fetch(u(p)).then(function (r) { return r.ok ? r.text() : ""; }).then(function (html) {
         var doc = new DOMParser().parseFromString(html, "text/html");
         return collect(doc, p === "./" ? "index" : p);
       }).catch(function () { return []; });
@@ -75,7 +78,7 @@
         panel.innerHTML = '<div class="sr-empty">Ничего не нашлось. <a href="faq.html">Все вопросы →</a></div>';
       } else {
         panel.innerHTML = shown.map(function (it, i) {
-          return '<a class="sr-item' + (i === active ? " on" : "") + '" href="' + it.href + '">' +
+          return '<a class="sr-item' + (i === active ? " on" : "") + '" href="' + u(it.href) + '">' +
             '<span class="sr-sec">' + esc(it.section) + '</span>' +
             '<span class="sr-title">' + esc(it.title) + '</span>' +
             '<span class="sr-snip">' + esc(snippet(it.text, words[0])) + '</span></a>';
@@ -94,7 +97,7 @@
   input.addEventListener("keydown", function (e) {
     if (e.key === "ArrowDown" && shown.length) { active = (active + 1) % shown.length; highlight(); e.preventDefault(); }
     else if (e.key === "ArrowUp" && shown.length) { active = (active - 1 + shown.length) % shown.length; highlight(); e.preventDefault(); }
-    else if (e.key === "Enter" && active >= 0 && shown[active]) { location.href = shown[active].href; }
+    else if (e.key === "Enter" && active >= 0 && shown[active]) { location.href = u(shown[active].href); }
     else if (e.key === "Escape") { panel.hidden = true; input.blur(); }
   });
   document.addEventListener("click", function (e) { if (!box.contains(e.target)) panel.hidden = true; });
