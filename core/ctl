@@ -14,6 +14,7 @@
 #   ctl logs events|core|killswitch|clear   журналы для приложения (сами файлы — только root)
 #   ctl proxy-check     сейчас проверить прокси и IP выхода (иначе служба делает это сама)
 #   ctl proxy-use main|backup   переключить выход на основной или запасной прокси
+#   ctl ip-check        оценить репутацию IP выхода (claude.ai, proxycheck.io, ip-api.com — через прокси)
 set -u
 set -o pipefail
 # sudo на macOS сохраняет HOME пользователя: без сброса jq от root прочитал бы ~/.jq пользователя.
@@ -50,6 +51,10 @@ EXIT_EVERY=1800      # с
 GEOSITE="$DATA/geosite-anthropic.srs"     # база доменов Anthropic для sing-box
 GEOSITE_URL="https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-anthropic.srs"
 GEOSITE_EVERY=86400  # с
+TRUST="$DATA/iptrust.json"   # репутация IP выхода
+TRUST_EVERY=86400    # с; кроме этого — при смене IP выхода и по кнопке
+# Страны, где Claude недоступен: выход оттуда — гарантированные проблемы с аккаунтом.
+CLAUDE_BLOCKED_CC="BY CN CU HK IR KP MO RU SY VE"
 ANTH_IPS="160.79.104.0/21 153.61.208.0/20 153.61.224.0/22 2607:6bc0::/48"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -74,7 +79,7 @@ dur() {
 }
 
 H_TUN=off H_DOWN=0 H_PID="" H_VPN="" H_KS="" H_BOOT=""
-H_PROXY="" H_FAILS=0 H_PROBE_AT=0 H_MAIN_AT=0 H_MAIN_OK=0 H_EXIT_AT=0 H_GEO_AT=0
+H_PROXY="" H_FAILS=0 H_PROBE_AT=0 H_MAIN_AT=0 H_MAIN_OK=0 H_EXIT_AT=0 H_GEO_AT=0 H_TRUST_AT=0
 health_load() {
   [ -f "$HEALTH" ] || return 0
   local k v
@@ -83,19 +88,19 @@ health_load() {
     case "$k" in
       TUN) H_TUN=$v ;; DOWN) H_DOWN=$v ;; PID) H_PID=$v ;; VPN) H_VPN=$v ;; KS) H_KS=$v ;; BOOT) H_BOOT=$v ;;
       PROXY) H_PROXY=$v ;; FAILS) H_FAILS=$v ;; PROBE_AT) H_PROBE_AT=$v ;; MAIN_AT) H_MAIN_AT=$v ;;
-      MAIN_OK) H_MAIN_OK=$v ;; EXIT_AT) H_EXIT_AT=$v ;; GEO_AT) H_GEO_AT=$v ;;
+      MAIN_OK) H_MAIN_OK=$v ;; EXIT_AT) H_EXIT_AT=$v ;; GEO_AT) H_GEO_AT=$v ;; TRUST_AT) H_TRUST_AT=$v ;;
     esac
   done < "$HEALTH"
   local n
-  for n in H_DOWN H_FAILS H_PROBE_AT H_MAIN_AT H_MAIN_OK H_EXIT_AT H_GEO_AT; do
+  for n in H_DOWN H_FAILS H_PROBE_AT H_MAIN_AT H_MAIN_OK H_EXIT_AT H_GEO_AT H_TRUST_AT; do
     case "${!n}" in ""|*[!0-9]*) printf -v "$n" 0 ;; esac
   done
 }
 health_save() {
   ( umask 077
-    printf 'TUN=%s\nDOWN=%s\nPID=%s\nVPN=%s\nKS=%s\nBOOT=%s\nPROXY=%s\nFAILS=%s\nPROBE_AT=%s\nMAIN_AT=%s\nMAIN_OK=%s\nEXIT_AT=%s\nGEO_AT=%s\n' \
+    printf 'TUN=%s\nDOWN=%s\nPID=%s\nVPN=%s\nKS=%s\nBOOT=%s\nPROXY=%s\nFAILS=%s\nPROBE_AT=%s\nMAIN_AT=%s\nMAIN_OK=%s\nEXIT_AT=%s\nGEO_AT=%s\nTRUST_AT=%s\n' \
       "$H_TUN" "$H_DOWN" "$H_PID" "$H_VPN" "$H_KS" "$H_BOOT" \
-      "$H_PROXY" "$H_FAILS" "$H_PROBE_AT" "$H_MAIN_AT" "$H_MAIN_OK" "$H_EXIT_AT" "$H_GEO_AT" > "$HEALTH.tmp" ) && mv -f "$HEALTH.tmp" "$HEALTH"
+      "$H_PROXY" "$H_FAILS" "$H_PROBE_AT" "$H_MAIN_AT" "$H_MAIN_OK" "$H_EXIT_AT" "$H_GEO_AT" "$H_TRUST_AT" > "$HEALTH.tmp" ) && mv -f "$HEALTH.tmp" "$HEALTH"
 }
 
 singbox_pid() { launchctl print "system/$LABEL" 2>/dev/null | awk '$1 == "pid" { print $3; exit }'; }
@@ -197,6 +202,91 @@ exit_check() {
   ( umask 077; printf '%s\n' "$info" > "$EXIT_INFO.tmp" ) && mv -f "$EXIT_INFO.tmp" "$EXIT_INFO"
 }
 
+# Репутация IP выхода. Всё через прокси — сервисы видят только адрес прокси:
+#   claude.ai/cdn-cgi/trace — IP и страна, как их видит сам Claude (иначе — IP из exit.json);
+#   proxycheck.io — риск 0–100, тип адреса, помечен ли как прокси/VPN;
+#   ip-api.com — признаки «хостинг», «прокси», «мобильный».
+# Оценку считаем сами (jq ниже): от 100 минус риск, минус хостинг и метки прокси;
+# страна, где Claude недоступен, или Tor — сразу 0. Ответы сервисов не доверяем: только ожидаемые значения.
+ip_trust() {
+  local cfg=$1 trace ip loc pc ia old_ip old_score
+  trace="$(via_proxy "$cfg" https://claude.ai/cdn-cgi/trace 2>/dev/null)" || trace=""
+  ip="$(printf '%s\n' "$trace" | sed -n 's/^ip=//p' | head -1)"
+  loc="$(printf '%s\n' "$trace" | sed -n 's/^loc=//p' | head -1)"
+  case "$ip" in ""|*[!0-9A-Fa-f.:]*) ip="$(jq_ -r '.ip // ""' "$EXIT_INFO" 2>/dev/null)"; loc="" ;; esac
+  case "$ip" in ""|*[!0-9A-Fa-f.:]*) return 1 ;; esac
+  case "$loc" in [A-Z][A-Z]) ;; *) loc="" ;; esac
+  pc="$(via_proxy "$cfg" "https://proxycheck.io/v2/$ip?vpn=1&risk=1&asn=1" 2>/dev/null)" || pc=""
+  ia="$(via_proxy "$cfg" "http://ip-api.com/json/$ip?fields=status,countryCode,isp,as,mobile,proxy,hosting" 2>/dev/null)" || ia=""
+  old_ip="$(jq_ -r '.ip // ""' "$TRUST" 2>/dev/null)"
+  old_score="$(jq_ -r '.score // ""' "$TRUST" 2>/dev/null)"
+  local out
+  out="$(jq_ -cn --arg ip "$ip" --arg loc "$loc" --arg pc "$pc" --arg ia "$ia" --arg blocked "$CLAUDE_BLOCKED_CC" \
+    --argjson t "$(date +%s)" '
+    def clean($n): if type == "string" then (explode | map(select(. >= 32 and . != 127)) | implode | .[0:$n]) else "" end;
+    def yesno: if . == true or . == "yes" then true elif . == false or . == "no" then false else null end;
+    ($pc | fromjson? // {}) as $p0 | (if ($p0 | type) == "object" then ($p0[$ip] // {}) else {} end) as $p
+    | ($ia | fromjson? // {}) as $a0 | (if ($a0 | type) == "object" and $a0.status == "success" then $a0 else {} end) as $a
+    | ($p.risk | if type == "number" and . >= 0 and . <= 100 then floor
+                 elif type == "string" and test("^[0-9]{1,3}$") then tonumber | if . <= 100 then . else null end
+                 else null end) as $risk
+    | ($p.type | clean(24)) as $ptype
+    | ($p.proxy | yesno) as $pc_proxy
+    | ($a.proxy | yesno) as $ia_proxy
+    | ($a.hosting | yesno) as $ia_hosting
+    | ($a.mobile | yesno) as $ia_mobile
+    | ((if $loc != "" then $loc
+        elif ($p.isocode | type == "string" and test("^[A-Z]{2}$")) then $p.isocode
+        elif ($a.countryCode | type == "string" and test("^[A-Z]{2}$")) then $a.countryCode
+        else "" end)) as $cc
+    | ($ptype | ascii_downcase) as $pt
+    | ($pt == "tor") as $tor
+    | ($ia_hosting == true or $pt == "hosting") as $hosting
+    | ([$pc_proxy, $ia_proxy] | map(select(. == true)) | length) as $proxy_marks
+    | ($cc != "" and ($blocked | split(" ") | index($cc)) != null) as $restricted
+    | (if $risk == null and $ia_hosting == null then null
+       elif $restricted or $tor then 0
+       else ((100 - ($risk // 30))
+             - (if $hosting then 30 else 0 end)
+             - (if $proxy_marks == 2 then 25 elif $proxy_marks == 1 then 10 else 0 end))
+            | if . < 0 then 0 elif . > 100 then 100 else . end
+       end) as $score
+    | {
+        t: $t, ip: $ip, country: $cc, seen_by_claude: ($loc != ""),
+        type: (if $ia_mobile == true then "mobile" elif $pt == "residential" then "residential"
+               elif $pt == "wireless" then "mobile" elif $hosting then "hosting"
+               elif $pt == "business" then "business" else (if $pt == "" then "" else "other" end) end),
+        provider: (($p.provider // $a.isp) | clean(80)),
+        asn: (($p.asn // ($a.as | if type == "string" then split(" ")[0] else "" end)) | clean(16)
+              | if test("^AS[0-9]{1,10}$") then . else "" end),
+        risk: $risk, hosting: $hosting, mobile: ($ia_mobile == true), tor: $tor,
+        proxy_proxycheck: $pc_proxy, proxy_ipapi: $ia_proxy,
+        restricted: $restricted, score: $score,
+        verdict: (if $score == null then "unknown" elif $score >= 80 then "clean" elif $score >= 50 then "ok"
+                  elif $score >= 25 then "suspicious" else "bad" end),
+        sources: ([(if $loc != "" then "claude.ai" else empty end),
+                   (if $risk != null then "proxycheck.io" else empty end),
+                   (if $ia_hosting != null then "ip-api.com" else empty end)])
+      }')" || return 1
+  [ -n "$out" ] || return 1
+  ( umask 077; printf '%s\n' "$out" > "$TRUST.tmp" ) && mv -f "$TRUST.tmp" "$TRUST"
+  local score verdict cc
+  score="$(printf '%s' "$out" | jq_ -r '.score // ""')"
+  verdict="$(printf '%s' "$out" | jq_ -r .verdict)"
+  cc="$(printf '%s' "$out" | jq_ -r .country)"
+  [ -n "$score" ] || return 0
+  if [ "$verdict" = bad ] || [ "$verdict" = suspicious ]; then
+    if [ "$ip" != "$old_ip" ] || [ -z "$old_score" ] || [ "$old_score" -ge 50 ]; then
+      ev "$( [ "$verdict" = bad ] && echo bad || echo warn )" ip_trust \
+        "Репутация IP выхода $ip${cc:+ ($cc)}: $score из 100 — $( [ "$verdict" = bad ] && echo плохая || echo подозрительная )"
+    fi
+  elif [ "$ip" != "$old_ip" ] || [ -z "$old_score" ]; then
+    ev info ip_trust "Репутация IP выхода $ip${cc:+ ($cc)}: $score из 100"
+  elif [ -n "$old_score" ] && [ "$old_score" -lt 50 ]; then
+    ev ok ip_trust "Репутация IP выхода снова в норме: $score из 100"
+  fi
+}
+
 # Свежая база доменов Anthropic: скачиваем через прокси и ставим, только если она читается
 # и в ней есть основные домены. Пишем в тот же файл (не mv) — sing-box следит за ним и перечитает сам;
 # если файл не прочитается, sing-box оставит прежний список.
@@ -269,6 +359,14 @@ watch_proxy() {
   if [ ! -e "$EXIT_OFF" ] && [ "$H_PROXY" != bad ] && [ $((now - H_EXIT_AT)) -ge $EXIT_EVERY ]; then
     H_EXIT_AT=$now
     exit_check "$(proxy_config "$act")" || true
+  fi
+  # Репутацию проверяем при смене IP выхода и раз в сутки (у бесплатных сервисов лимиты).
+  if [ ! -e "$EXIT_OFF" ] && [ "$H_PROXY" != bad ] && [ -s "$EXIT_INFO" ]; then
+    if [ "$(jq_ -r '.ip // ""' "$EXIT_INFO" 2>/dev/null)" != "$(jq_ -r '.ip // ""' "$TRUST" 2>/dev/null)" ] \
+       || [ $((now - H_TRUST_AT)) -ge $TRUST_EVERY ]; then
+      H_TRUST_AT=$now
+      ip_trust "$(proxy_config "$act")" || true
+    fi
   fi
   if [ "$H_PROXY" != bad ] && [ $((now - H_GEO_AT)) -ge $GEOSITE_EVERY ]; then
     H_GEO_AT=$now
@@ -464,6 +562,14 @@ cmd_proxy_check() {
   printf '{"active":"%s","probe":%s}\n' "$act" "$(json_str "$res")"
 }
 
+cmd_ip_check() {
+  health_load
+  ip_trust "$(proxy_config "$(proxy_active)")" || die "не удалось проверить IP: прокси или сервисы не ответили"
+  H_TRUST_AT="$(date +%s)"
+  health_save
+  jq_ -c . "$TRUST"
+}
+
 cmd_proxy_use() {
   case "${1:-}" in main|backup) ;; *) die "использование: ctl proxy-use main|backup" ;; esac
   [ "$1" != backup ] || has_backup || die "запасной прокси не задан"
@@ -609,18 +715,20 @@ cmd_stop() {
 }
 
 cmd_status() {
-  local running=false tun=false active=false other backup=false exit_json=null
+  local running=false tun=false active=false other backup=false exit_json=null trust_json=null
   health_load
   has_backup && backup=true
   [ ! -s "$EXIT_INFO" ] || exit_json="$(jq_ -c . "$EXIT_INFO" 2>/dev/null || echo null)"
   [ -n "$exit_json" ] || exit_json=null
+  [ ! -s "$TRUST" ] || trust_json="$(jq_ -c . "$TRUST" 2>/dev/null || echo null)"
+  [ -n "$trust_json" ] || trust_json=null
   singbox_loaded && running=true
   tun_up && tun=true
   [ -e "$ACTIVE" ] && [ "$running" = true ] && active=true
   other="$(other_vpn_if)"
-  printf '{"running":%s,"tun_up":%s,"active":%s,"tun_if":"%s","term_port":%s,"egress_if":%s,"other_vpn_if":%s,"killswitch":%s,"proxy_active":"%s","has_backup":%s,"proxy_state":%s,"exit":%s}\n' \
+  printf '{"running":%s,"tun_up":%s,"active":%s,"tun_if":"%s","term_port":%s,"egress_if":%s,"other_vpn_if":%s,"killswitch":%s,"proxy_active":"%s","has_backup":%s,"proxy_state":%s,"exit":%s,"trust":%s}\n' \
     "$running" "$tun" "$active" "$TUN_IF" "$TERM_PORT" "$(json_str "$(egress_if)")" "$(json_str "$other")" "$(ks_state)" \
-    "$(proxy_active)" "$backup" "$(json_str "$H_PROXY")" "$exit_json"
+    "$(proxy_active)" "$backup" "$(json_str "$H_PROXY")" "$exit_json" "$trust_json"
 }
 
 case "${1:-}" in
@@ -635,5 +743,6 @@ case "${1:-}" in
   logs) cmd_logs "${2:-}" ;;
   proxy-check) cmd_proxy_check ;;
   proxy-use) cmd_proxy_use "${2:-}" ;;
-  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off|watch|logs|proxy-check|proxy-use" ;;
+  ip-check) cmd_ip_check ;;
+  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off|watch|logs|proxy-check|proxy-use|ip-check" ;;
 esac

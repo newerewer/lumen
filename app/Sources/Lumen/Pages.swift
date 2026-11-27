@@ -86,7 +86,7 @@ struct OverviewPage: View {
                         mono: !store.saved.proxy.server.isEmpty) { store.page = .proxy }
                 RowDivider()
                 if state == .on, let e = store.status?.exit {
-                    InfoRow(icon: "location", title: "Выход", value: Country.label(e), tone: .ok) { store.page = .journal }
+                    InfoRow(icon: "location", title: "Выход", value: exitValue(e), tone: store.status?.trust?.tone ?? .ok) { store.page = .ip }
                     RowDivider()
                 }
                 InfoRow(icon: "shield.lefthalf.filled", title: "Kill switch",
@@ -160,6 +160,11 @@ struct OverviewPage: View {
         var v = store.saved.proxy.type.title + " · " + store.saved.proxy.server + ":" + String(store.saved.proxy.port)
         if let ms = store.lastProbe?.millis { v += "  ·  \(ms) мс" }
         return v
+    }
+
+    private func exitValue(_ e: ExitInfo) -> String {
+        guard let t = store.status?.trust, t.ip == e.ip, let s = t.score else { return Country.label(e) }
+        return Country.label(e) + " · \(s)/100"
     }
 
     private var proxyTone: Tone {
@@ -663,8 +668,8 @@ struct SettingsPage: View {
                     Toggle(isOn: Binding(get: { store.draft.exit_check != false },
                                          set: { store.draft.exit_check = $0 ? nil : false })) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Показывать IP и страну выхода").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
-                            Text("Раз в 30 минут через ваш прокси к ipinfo.io: сервис видит только адрес прокси. Смена страны попадёт в журнал")
+                            Text("Проверять IP выхода и его репутацию").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
+                            Text("Через ваш прокси к ipinfo.io, claude.ai, proxycheck.io и ip-api.com — сервисы видят только адрес прокси. Смена страны и плохая репутация попадут в журнал")
                                 .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
                         }
                     }

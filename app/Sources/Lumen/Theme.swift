@@ -488,31 +488,40 @@ struct InfoRow: View {
     var value: String
     var tone: Tone = .idle
     var mono = false
-    var action: () -> Void
+    /// Без действия строка — просто сведения: без стрелки и подсветки.
+    var action: (() -> Void)? = nil
     @State private var hover = false
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.accentBright)
-                    .frame(width: 28, height: 28)
-                    .background(Palette.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                Text(title).font(.system(size: 13.5)).foregroundStyle(Palette.silver)
-                Spacer(minLength: 12)
-                if tone != .idle { Dot(tone: tone) }
-                Text(value)
-                    .font(mono ? .system(size: 13, design: .monospaced) : .system(size: 13.5, weight: .medium))
-                    .foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.middle)
+        if let action {
+            Button(action: action) { content(chevron: true) }
+                .buttonStyle(.plain)
+                .onHover { hover = $0 }
+        } else {
+            content(chevron: false)
+        }
+    }
+
+    private func content(chevron: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Palette.accentBright)
+                .frame(width: 28, height: 28)
+                .background(Palette.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(title).font(.system(size: 13.5)).foregroundStyle(Palette.silver)
+            Spacer(minLength: 12)
+            if tone != .idle { Dot(tone: tone) }
+            Text(value)
+                .font(mono ? .system(size: 13, design: .monospaced) : .system(size: 13.5, weight: .medium))
+                .foregroundStyle(Palette.fg).lineLimit(1).truncationMode(.middle)
+            if chevron {
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Palette.silverFaint)
             }
-            .padding(.horizontal, 14).padding(.vertical, 11)
-            .background(hover ? Palette.surface2.opacity(0.7) : .clear)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .onHover { hover = $0 }
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .background(hover ? Palette.surface2.opacity(0.7) : .clear)
+        .contentShape(Rectangle())
     }
 }
 

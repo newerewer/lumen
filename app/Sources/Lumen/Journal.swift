@@ -109,6 +109,10 @@ enum Diagnostics {
                      killSwitchItem(status, coreInstalled: coreInstalled), await direct]
         if let s = status, s.tun_up {
             items.append(exitItem(s, checkOn: settings.exit_check != false))
+            if let t = s.trust, let score = t.score {
+                items.append(DiagItem(id: "trust", tone: t.tone, title: "Репутация IP: \(score) из 100 — \(t.verdictTitle.lowercased())",
+                                      detail: t.verdictDetail))
+            }
             if s.onBackup {
                 items.append(DiagItem(id: "backup", tone: .warn, title: "Работает запасной прокси",
                                       detail: "Основной не отвечал. Lumen вернётся на него сам, когда он оживёт"))

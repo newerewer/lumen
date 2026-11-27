@@ -73,6 +73,12 @@ case "\$url" in
   https://ipinfo.io/json)
     if [ -e "$T/st.ipinfo" ]; then cat "$T/st.ipinfo"
     else printf '{"ip":"%s","country":"%s","city":"City","org":"AS1 Test"}' "\$host" "\$(cat "$T/st.cc.\$host" 2>/dev/null || echo NL)"; fi ;;
+  https://claude.ai/cdn-cgi/trace)
+    [ -e "$T/st.trust_on" ] && [ ! -e "$T/st.trace_fail" ] || exit 7
+    if [ -e "$T/st.trace" ]; then cat "$T/st.trace"
+    else printf 'fl=1\nip=%s\nloc=%s\n' "\$host" "\$(cat "$T/st.cc.\$host" 2>/dev/null || echo NL)"; fi ;;
+  https://proxycheck.io/v2/*) [ -e "$T/st.trust_on" ] || exit 7; cat "$T/st.pc" ;;
+  http://ip-api.com/json/*) [ -e "$T/st.trust_on" ] || exit 7; cat "$T/st.ia" ;;
   https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-anthropic.srs)
     [ -e "$T/st.srs" ] || exit 22
     cp "$T/st.srs" "\${out:-/dev/stdout}" ;;
@@ -271,6 +277,54 @@ ctl stop >/dev/null
 touch "$T/st.down.203.0.113.10"; ctl watch >/dev/null; ctl watch >/dev/null
 check "туннель выключен — прокси не проверяется" '[ "$(kinds)" = "tunnel_off " ]'
 rm -f "$T/st.down.203.0.113.10"
+
+# ------------------------------------------------------------------ репутация IP
+section "служба: репутация IP выхода"
+jq '.backup_proxy={server:"198.51.100.20",port:1080}' "$EX" > "$SETTINGS"; ctl apply >/dev/null 2>&1
+ctl start >/dev/null 2>&1; ctl watch >/dev/null
+touch "$T/st.trust_on"
+pc() { printf '{"status":"ok","%s":{"proxy":"%s","type":"%s","risk":%s,"provider":"Test ISP","asn":"AS64500","isocode":"NL"}}' "$1" "$2" "$3" "$4" > "$T/st.pc"; }
+ia() { printf '{"status":"success","countryCode":"NL","isp":"Test ISP","as":"AS64500 Test","mobile":%s,"proxy":%s,"hosting":%s}' "$1" "$2" "$3" > "$T/st.ia"; }
+pc 203.0.113.10 no Residential 5; ia false false false
+clear_events
+check "чистый жилой адрес: 95, все три источника" \
+  '[ "$(ctl ip-check | jq -r "\"\(.score) \(.verdict) \(.type) \(.seen_by_claude) \(.sources|length)\"")" = "95 clean residential true 3" ]'
+check "событие с оценкой (info)" '[ "$(kinds)" = "ip_trust " ] && [ "$(jq -r .lvl "$D/events.log")" = info ]'
+clear_events
+ctl watch >/dev/null
+check "тот же IP — повторно сама не проверяет" '[ -z "$(kinds)" ]'
+pc 203.0.113.10 yes Hosting 66; ia false true true
+check "хостинг + прокси у обоих источников — 0, плохая" '[ "$(ctl ip-check | jq -r "\"\(.score) \(.verdict) \(.hosting)\"")" = "0 bad true" ]'
+check "событие «плохая» (bad)" '[ "$(jq -r .lvl "$D/events.log" | tail -1)" = bad ]'
+pc 203.0.113.10 no Residential 5; ia false false false
+clear_events; ctl ip-check >/dev/null
+check "снова в норме — событие ok" '[ "$(jq -r .lvl "$D/events.log")" = ok ]'
+pc 203.0.113.10 no Wireless 20; ia true false false
+check "мобильный адрес" '[ "$(ctl ip-check | jq -r "\"\(.type) \(.score)\"")" = "mobile 80" ]'
+printf 'ip=203.0.113.10\nloc=RU\n' > "$T/st.trace"
+check "страна, где Claude недоступен — 0" '[ "$(ctl ip-check | jq -r "\"\(.score) \(.restricted) \(.country)\"")" = "0 true RU" ]'
+rm -f "$T/st.trace"; touch "$T/st.trace_fail"
+check "claude.ai не ответил — IP из exit.json, без отметки «видит Claude»" \
+  '[ "$(ctl ip-check | jq -r "\"\(.ip) \(.seen_by_claude)\"")" = "203.0.113.10 false" ]'
+rm -f "$T/st.trace_fail"
+printf 'ip=1.2.3.4; rm -rf /\nloc=N\n' > "$T/st.trace"
+check "кривой ответ claude.ai не принимается" '[ "$(ctl ip-check | jq -r "\"\(.ip) \(.seen_by_claude)\"")" = "203.0.113.10 false" ]'
+rm -f "$T/st.trace"
+printf '{"status":"ok","203.0.113.10":{"proxy":"maybe","type":"Res\\u0007idential","risk":"999","provider":"%s","asn":"AS1; rm -rf /"}}' "$(printf 'p%.0s' $(seq 1 200))" > "$T/st.pc"
+ia false false false
+check "мусор от proxycheck очищается" '[ "$(ctl ip-check | jq -c "[.risk, .proxy_proxycheck, .asn, (.provider|length), .type]")" = "[null,null,\"\",80,\"residential\"]" ]'
+check "без риска — оценка по ip-api (100−30)" '[ "$(ctl ip-check | jq .score)" = 70 ]'
+printf 'garbage' > "$T/st.pc"; printf 'garbage' > "$T/st.ia"
+check "оба сервиса молчат — оценки нет" '[ "$(ctl ip-check | jq -r "\"\(.score) \(.verdict)\"")" = "null unknown" ]'
+check "status отдаёт репутацию" '[ "$(ctl status | jq -r .trust.verdict)" = unknown ]'
+check "iptrust.json только для root" '[ "$(stat -f %Lp "$D/iptrust.json" 2>/dev/null || stat -c %a "$D/iptrust.json")" = 600 ]'
+pc 198.51.100.20 no Business 10; ia false false false
+clear_events
+ctl proxy-use backup >/dev/null; ctl watch >/dev/null
+check "сменился IP выхода — репутация проверена сама" \
+  '[ "$(jq -r .ip "$D/iptrust.json")" = 198.51.100.20 ] && [ "$(jq -r .score "$D/iptrust.json")" = 90 ] && [ "$(last_kinds 1)" = ip_trust ]'
+rm -f "$T/st.trust_on"
+ctl proxy-use main >/dev/null; ctl stop >/dev/null
 
 # ------------------------------------------------------------------ база доменов
 section "служба: обновление базы доменов Anthropic"

@@ -5,7 +5,7 @@ import Observation
 @Observable
 final class Store {
     enum Page: String, CaseIterable, Identifiable {
-        case overview, proxy, apps, killswitch, journal, settings
+        case overview, proxy, apps, killswitch, ip, journal, settings
         var id: String { rawValue }
         var title: String {
             switch self {
@@ -13,6 +13,7 @@ final class Store {
             case .proxy: "Прокси"
             case .apps: "Приложения"
             case .killswitch: "Kill switch"
+            case .ip: "Репутация IP"
             case .journal: "Журнал"
             case .settings: "Настройки"
             }
@@ -23,6 +24,7 @@ final class Store {
             case .proxy: "globe"
             case .apps: "square.grid.2x2"
             case .killswitch: "shield.lefthalf.filled"
+            case .ip: "gauge.with.needle"
             case .journal: "list.bullet.rectangle"
             case .settings: "slider.horizontal.3"
             }
@@ -60,6 +62,7 @@ final class Store {
     var journalSeen: Double = UserDefaults.standard.double(forKey: "journalSeen")
 
     /// Новая версия на GitHub (если проверка обновлений включена и версию не отложили).
+    var ipChecking = false
     var update: Updater.Release?
     var updateCheckOn = Updater.enabled
 
@@ -226,7 +229,11 @@ final class Store {
         Task {
             await refresh()
             // Свежий IP выхода и состояние прокси от службы (только при работающем туннеле).
-            if status?.tun_up == true { _ = try? await Core.ctl("proxy-check"); await refresh() }
+            if status?.tun_up == true {
+                _ = try? await Core.ctl("proxy-check")
+                _ = try? await Core.ctl("ip-check")
+                await refresh()
+            }
             let items = await Diagnostics.run(settings: settings, status: status, coreInstalled: coreInstalled)
             diagnostics = items
             diagnosticsAt = Date()
@@ -237,6 +244,25 @@ final class Store {
             } else {
                 log(bad.isEmpty ? "warn" : "bad", "diag", "Проверка: " + (bad + warn).map(\.title).joined(separator: "; "))
             }
+        }
+    }
+
+    /// Проверить репутацию IP выхода сейчас (через прокси, силами ядра).
+    func checkIP() {
+        guard !ipChecking else { return }
+        ipChecking = true
+        Task {
+            do {
+                _ = try await Core.ctl("ip-check")
+            } catch {
+                let msg = Core.isUpToDate ? error.localizedDescription
+                    : "Ядро устарело — нажмите «Подключить» или «Переустановить ядро» в «Настройках»"
+                self.error = msg
+                log("bad", "ip_check_failed", "Проверка репутации IP: \(msg)")
+            }
+            await refresh()
+            await refreshEvents()
+            ipChecking = false
         }
     }
 

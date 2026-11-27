@@ -261,6 +261,7 @@ extension Store.Page {
         case .proxy: "Прокси"
         case .apps: "Приложения"
         case .killswitch: "Kill switch"
+        case .ip: "IP"
         case .journal: "Журнал"
         case .settings: "Настройки"
         }
@@ -271,6 +272,7 @@ extension Store.Page {
         case .proxy: "globe"
         case .apps: "square.grid.2x2.fill"
         case .killswitch: "shield.lefthalf.filled"
+        case .ip: "gauge.with.needle.fill"
         case .journal: "list.bullet.rectangle.fill"
         case .settings: "slider.horizontal.3"
         }

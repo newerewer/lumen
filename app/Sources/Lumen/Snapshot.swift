@@ -222,6 +222,36 @@ struct WindowShot: NSViewRepresentable {
             store.page = .settings
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-settings-toggles.png"))
+            // Репутация IP: чистый адрес и плохой.
+            store.events.insert(LumenEvent(t: now - 290, src: "core", lvl: "info", kind: "ip_trust",
+                                           msg: "Репутация IP выхода 203.0.113.10 (NL): 95 из 100"), at: 0)
+            store.status?.trust = IPTrust(t: now - 290, ip: "203.0.113.10", country: "NL", seen_by_claude: true,
+                                          type: "residential", provider: "Example Broadband", asn: "AS64500", risk: 5,
+                                          hosting: false, mobile: false, tor: false, proxy_proxycheck: false, proxy_ipapi: false,
+                                          restricted: false, score: 95, verdict: "clean",
+                                          sources: ["claude.ai", "proxycheck.io", "ip-api.com"])
+            store.page = .ip
+            try? await Task.sleep(for: .milliseconds(600))
+            capture(window, out.appendingPathComponent("window-ip.png"))
+            store.status?.trust = IPTrust(t: now - 60, ip: "198.51.100.20", country: "DE", seen_by_claude: true,
+                                          type: "hosting", provider: "Example Cloud", asn: "AS64501", risk: 66,
+                                          hosting: true, mobile: false, tor: false, proxy_proxycheck: true, proxy_ipapi: true,
+                                          restricted: false, score: 0, verdict: "bad",
+                                          sources: ["claude.ai", "proxycheck.io", "ip-api.com"])
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-ip-bad.png"))
+            NSApp.appearance = NSAppearance(named: .aqua)
+            store.status?.trust = IPTrust(t: now - 290, ip: "203.0.113.10", country: "NL", seen_by_claude: true,
+                                          type: "residential", provider: "Example Broadband", asn: "AS64500", risk: 5,
+                                          hosting: false, mobile: false, tor: false, proxy_proxycheck: false, proxy_ipapi: false,
+                                          restricted: false, score: 95, verdict: "clean",
+                                          sources: ["claude.ai", "proxycheck.io", "ip-api.com"])
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-ip-light.png"))
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            store.page = .overview
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-overview-trust.png"))
             store.saved = s; store.draft = s
             NSApp.appearance = NSAppearance(named: .aqua)
             NSApp.appearance = NSAppearance(named: .aqua)
@@ -293,6 +323,7 @@ struct PageBody: View {
         case .proxy: ProxyPage()
         case .apps: AppsPage()
         case .killswitch: KillSwitchPage()
+        case .ip: IPPage()
         case .journal: JournalPage()
         case .settings: SettingsPage()
         }

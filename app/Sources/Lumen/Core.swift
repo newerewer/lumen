@@ -124,6 +124,7 @@ struct CoreStatus: Codable, Equatable {
     var has_backup: Bool?
     var proxy_state: String?
     var exit: ExitInfo?
+    var trust: IPTrust?
 
     var onBackup: Bool { proxy_active == "backup" }
 }
