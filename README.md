@@ -24,6 +24,27 @@
 
 <br/>
 
+<details>
+<summary><b>🇬🇧 In English</b></summary>
+<br/>
+
+**Lumen** is a free, open-source **split-tunneling app for macOS**. It routes Claude Desktop, Claude Code
+(CLI and the VS Code extension), VS Code and your terminal — plus every request to Anthropic from any app —
+through **your own SOCKS5 proxy**, while everything else goes direct.
+
+- **Two-layer kill switch:** inside the tunnel Anthropic traffic has no direct route, and a macOS firewall (pf)
+  rule blocks direct connections to Anthropic IP ranges even when the tunnel is off.
+- **One-click setup:** paste a proxy string, press connect — Lumen installs its core (sing-box TUN) and the kill
+  switch, and starts on login.
+- **Corporate VPNs stay untouched:** IPSec / IKEv2 / L2TP servers are excluded from the tunnel automatically.
+- **No telemetry, no auto-updates, no analytics.** Native SwiftUI, light and dark themes, menu bar icon.
+
+Requires macOS 14+ on Apple Silicon. [Download the DMG](https://github.com/newerewer/lumen/releases/latest) ·
+[Website & guide](https://newerewer.github.io/lumen/) (in Russian).
+</details>
+
+<br/>
+
 ## Зачем это
 
 Обычный VPN гонит через себя **весь** компьютер: медленнее, дороже по трафику, а банки и местные сервисы
