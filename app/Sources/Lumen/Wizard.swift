@@ -17,7 +17,7 @@ struct WizardView: View {
         }
         var caption: String {
             switch self {
-            case .proxy: "SOCKS5 от продавца"
+            case .proxy: "SOCKS5 или HTTP"
             case .apps: "Что пустить через прокси"
             case .install: "Ядро, kill switch, туннель"
             case .done: "Проверка маршрута"
@@ -208,14 +208,20 @@ struct WizardProxyStep: View {
     @State private var check: ProxyProbe.Result?
     @State private var checking = false
     @State private var checkTask: Task<Void, Never>?
+    @State private var proxyType: ProxyType = .socks5
 
-    private var parsed: ProxySettings? { ProxyParser.parse(input) }
+    /// Тип из схемы строки (socks5://, http://, https://) главнее переключателя.
+    private var schemeType: ProxyType? {
+        guard let r = input.range(of: "://") else { return nil }
+        return ProxyParser.parse(String(input[..<r.upperBound]) + "x:1")?.type
+    }
+    private var parsed: ProxySettings? { ProxyParser.parse(input, defaultType: proxyType) }
     private var hasInput: Bool { !input.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         WizardStepFrame {
             WizardTitle(title: "Вставьте прокси",
-                        sub: "SOCKS5 от продавца — строкой целиком, в любом из обычных форматов. Дальше всё настроится само.")
+                        sub: "SOCKS5 или HTTP от продавца — строкой целиком, в любом из обычных форматов. Дальше всё настроится само.")
             InputField("1.2.3.4:1080:логин:пароль", text: $input)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14, design: .monospaced))
@@ -226,12 +232,27 @@ struct WizardProxyStep: View {
                     .strokeBorder(hasInput && parsed == nil ? Palette.warn.opacity(0.7) : Palette.fieldBorder, lineWidth: 1.2))
                 .padding(.top, 20)
                 .onSubmit(submit)
-                .onChange(of: input) { _, _ in scheduleCheck() }
+                .onChange(of: input) { _, _ in
+                    if let t = schemeType { proxyType = t }
+                    scheduleCheck()
+                }
+
+            HStack(spacing: 12) {
+                Text("Тип прокси").font(.system(size: 13)).foregroundStyle(Palette.silverDim)
+                ProxyTypePicker(selection: $proxyType)
+                    .disabled(schemeType != nil)
+                    .opacity(schemeType != nil ? 0.6 : 1)
+                if schemeType != nil {
+                    Text("взят из строки").font(.system(size: 12)).foregroundStyle(Palette.silverFaint)
+                }
+            }
+            .padding(.top, 12)
+            .onChange(of: proxyType) { _, _ in scheduleCheck() }
 
             Group {
                 if hasInput {
                     if let p = parsed { parsedCard(p) } else {
-                        Text("Не получилось разобрать. Подойдёт, например, 1.2.3.4:1080:login:pass или socks5://login:pass@1.2.3.4:1080")
+                        Text("Не получилось разобрать. Подойдёт, например, 1.2.3.4:1080:login:pass, socks5://login:pass@1.2.3.4:1080 или http://login:pass@1.2.3.4:8080")
                             .font(.system(size: 12)).foregroundStyle(Palette.warn)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -251,6 +272,7 @@ struct WizardProxyStep: View {
         .onAppear {
             if !store.draft.proxy.server.isEmpty {
                 let p = store.draft.proxy
+                proxyType = p.type
                 input = p.username.isEmpty ? "\(p.server):\(p.port)" : "\(p.server):\(p.port):\(p.username):\(p.password)"
             }
         }
@@ -259,6 +281,10 @@ struct WizardProxyStep: View {
     private func parsedCard(_ p: ProxySettings) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+                GridRow {
+                    label("Тип"); value(p.type.title)
+                    Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]); Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                }
                 GridRow {
                     label("Адрес"); value(p.server)
                     label("Порт"); value(String(p.port))

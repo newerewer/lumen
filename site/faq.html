@@ -83,11 +83,14 @@
   <div class="faq-group" data-group>
     <h2>🌐 Прокси</h2>
     <details data-t="proxy" id="q4"><summary>Какой прокси подходит?</summary><div>
-      <p>Любой <b>SOCKS5</b> в нужной вам стране — с логином и паролем или без. HTTP-прокси пока не поддерживается.</p></div></details>
+      <p>Любой <b>SOCKS5</b> или <b>HTTP</b> в нужной вам стране — с логином и паролем или без. Тип берётся из схемы
+        <code>socks5://</code> / <code>http://</code>, а без схемы — из переключателя «Тип прокси». Строку
+        <code>https://…</code> Lumen считает HTTP-прокси.</p></div></details>
     <details data-t="proxy" id="q5"><summary>В каком формате вставлять строку прокси?</summary><div>
       <div class="table"><table>
         <tr><th>Формат</th><th>Пример</th></tr>
         <tr><td><code>socks5://логин:пароль@хост:порт</code></td><td><code>socks5://user:pass@203.0.113.10:1080</code></td></tr>
+        <tr><td><code>http://логин:пароль@хост:порт</code></td><td><code>http://user:pass@203.0.113.10:8080</code></td></tr>
         <tr><td><code>логин:пароль@хост:порт</code></td><td><code>user:pass@203.0.113.10:1080</code></td></tr>
         <tr><td><code>хост:порт:логин:пароль</code></td><td><code>203.0.113.10:1080:user:pass</code></td></tr>
         <tr><td><code>хост:порт</code></td><td><code>203.0.113.10:1080</code></td></tr>
@@ -163,10 +166,10 @@
     <details data-t="err proxy" id="q20"><summary>Прокси требует логин и пароль</summary><div>
       <span class="q-err">Прокси требует логин и пароль</span>
       <p>Вы вставили только <code>хост:порт</code>, а прокси закрыт паролем. Добавьте логин и пароль.</p></div></details>
-    <details data-t="err proxy" id="q21"><summary>Это не SOCKS5-прокси</summary><div>
-      <span class="q-err">Это не SOCKS5-прокси</span>
-      <p>По этому адресу и порту отвечает не SOCKS5 (часто это HTTP-прокси на соседнем порту). Уточните у продавца
-        порт SOCKS5.</p></div></details>
+    <details data-t="err proxy" id="q21"><summary>Это не SOCKS5-прокси / Это не HTTP-прокси</summary><div>
+      <span class="q-err">Это не SOCKS5-прокси</span> <span class="q-err">Это не HTTP-прокси — возможно, это SOCKS5</span>
+      <p>Выбран не тот тип прокси. Переключите «Тип прокси» на другой (SOCKS5 ↔ HTTP) или вставьте строку со схемой
+        <code>socks5://</code> или <code>http://</code>. Если не помогло — уточните у продавца, какой порт для какого типа.</p></div></details>
     <details data-t="err proxy" id="q22"><summary>Прокси не ответил / Прокси недоступен</summary><div>
       <span class="q-err">Прокси не ответил за 8 с</span> <span class="q-err">Нет соединения с прокси</span>
       <p>Прокси выключен, адрес или порт указаны неверно, или его блокирует сеть. Проверьте строку и попробуйте позже.</p></div></details>

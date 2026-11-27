@@ -37,6 +37,8 @@ struct LumenApp: App {
         MainActor.assumeIsolated {
             IconExport.runIfRequested()
             DiagramExport.runIfRequested()
+            SocialExport.runIfRequested()
+            ProbeCLI.runIfRequested()
             Snapshot.runIfRequested()
         }
     }

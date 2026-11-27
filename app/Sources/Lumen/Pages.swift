@@ -137,7 +137,7 @@ struct OverviewPage: View {
 
     private var proxyValue: String {
         guard !store.saved.proxy.server.isEmpty else { return "не указан" }
-        var v = store.saved.proxy.server + ":" + String(store.saved.proxy.port)
+        var v = store.saved.proxy.type.title + " · " + store.saved.proxy.server + ":" + String(store.saved.proxy.port)
         if let ms = store.lastProbe?.millis { v += "  ·  \(ms) мс" }
         return v
     }
@@ -200,19 +200,24 @@ struct ProxyPage: View {
     var body: some View {
         @Bindable var store = store
         VStack(alignment: .leading, spacing: 22) {
-            PageHeader(title: "Прокси", subtitle: "SOCKS5-сервер, через который идут Anthropic и выбранные приложения")
+            PageHeader(title: "Прокси", subtitle: "SOCKS5- или HTTP-прокси, через который идут Anthropic и выбранные приложения")
 
             Columns {
             FormSection(title: "Быстрая вставка",
-                        footer: "Подходят форматы socks5://логин:пароль@хост:порт, логин:пароль@хост:порт и хост:порт:логин:пароль.") {
+                        footer: "Подходят socks5:// и http://логин:пароль@хост:порт (https:// — это тот же HTTP-прокси), а также логин:пароль@хост:порт и хост:порт:логин:пароль — для строки без схемы тип берётся из переключателя ниже.") {
                 FormRow(label: "Строка") {
-                    InputField("socks5://логин:пароль@хост:порт", text: $paste).formField().onSubmit(applyPaste)
+                    InputField("socks5:// или http://логин:пароль@хост:порт", text: $paste).formField().onSubmit(applyPaste)
                     Button("Разобрать", action: applyPaste).buttonStyle(SecondaryButtonStyle())
                         .disabled(paste.isEmpty)
                 }
             }
 
             FormSection(title: "Сервер") {
+                FormRow(label: "Тип") {
+                    ProxyTypePicker(selection: $store.draft.proxy.type)
+                    Spacer()
+                }
+                RowDivider(inset: 14)
                 FormRow(label: "Адрес") {
                     InputField("203.0.113.10", text: $store.draft.proxy.server).formField()
                 }
@@ -274,8 +279,8 @@ struct ProxyPage: View {
     }
 
     private func applyPaste() {
-        guard let p = ProxyParser.parse(paste) else {
-            store.error = "Не удалось разобрать строку. Формат: socks5://логин:пароль@хост:порт"
+        guard let p = ProxyParser.parse(paste, defaultType: store.draft.proxy.type) else {
+            store.error = "Не удалось разобрать строку. Формат: socks5:// или http://логин:пароль@хост:порт"
             return
         }
         store.draft.proxy = p

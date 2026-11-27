@@ -4,11 +4,44 @@ import ServiceManagement
 
 // MARK: - Настройки (тот же формат, что читает core/render.jq)
 
+/// Тип прокси: SOCKS5 или HTTP. «HTTPS-прокси» у продавцов — это обычный HTTP-прокси,
+/// через который открываются https-сайты (метод CONNECT), поэтому https:// читается как HTTP.
+enum ProxyType: String, Codable, CaseIterable, Identifiable {
+    case socks5, http
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .socks5: "SOCKS5"
+        case .http: "HTTP"
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self).lowercased()
+        self = raw.hasPrefix("http") ? .http : .socks5
+    }
+}
+
 struct ProxySettings: Codable, Equatable {
+    var type: ProxyType = .socks5
     var server: String = ""
     var port: Int = 1080
     var username: String = ""
     var password: String = ""
+
+    init(type: ProxyType = .socks5, server: String = "", port: Int = 1080, username: String = "", password: String = "") {
+        self.type = type; self.server = server; self.port = port; self.username = username; self.password = password
+    }
+
+    // Настройки, сохранённые до появления типа, читаются как SOCKS5.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        type = try c.decodeIfPresent(ProxyType.self, forKey: .type) ?? .socks5
+        server = try c.decodeIfPresent(String.self, forKey: .server) ?? ""
+        port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 1080
+        username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
+    }
 }
 
 struct AppToggles: Codable, Equatable {
@@ -259,16 +292,21 @@ enum Core {
 // MARK: - Разбор строки прокси
 
 enum ProxyParser {
-    /// socks5://user:pass@host:port, host:port:user:pass, user:pass@host:port, host:port
-    static func parse(_ raw: String) -> ProxySettings? {
+    /// socks5://, http://, https:// (= HTTP) — или без схемы: user:pass@host:port, host:port:user:pass, host:port.
+    /// Без схемы тип берётся из defaultType (то, что выбрано в интерфейсе).
+    static func parse(_ raw: String, defaultType: ProxyType = .socks5) -> ProxySettings? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var type = defaultType
         if let r = s.range(of: "://") {
-            let scheme = s[..<r.lowerBound].lowercased()
-            guard scheme.hasPrefix("socks5") else { return nil }
+            switch s[..<r.lowerBound].lowercased() {
+            case "socks5", "socks5h", "socks": type = .socks5
+            case "http", "https": type = .http
+            default: return nil
+            }
             s = String(s[r.upperBound...])
         }
         s = s.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var p = ProxySettings()
+        var p = ProxySettings(type: type)
         if let at = s.lastIndex(of: "@") {
             let cred = s[..<at], host = s[s.index(after: at)...]
             let parts = cred.split(separator: ":", maxSplits: 1).map { String($0).removingPercentEncoding ?? String($0) }

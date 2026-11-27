@@ -30,7 +30,7 @@
 
 **Lumen** is a free, open-source **split-tunneling app for macOS**. It routes Claude Desktop, Claude Code
 (CLI and the VS Code extension), VS Code and your terminal — plus every request to Anthropic from any app —
-through **your own SOCKS5 proxy**, while everything else goes direct.
+through **your own SOCKS5 or HTTP proxy**, while everything else goes direct.
 
 - **Two-layer kill switch:** inside the tunnel Anthropic traffic has no direct route, and a macOS firewall (pf)
   rule blocks direct connections to Anthropic IP ranges even when the tunnel is off.
@@ -52,7 +52,7 @@ Requires macOS 14+ on Apple Silicon. [Download the DMG](https://github.com/newer
 просто игнорирует.
 
 **Lumen** перехватывает трафик на уровне системы и раскладывает его сам: Claude, VS Code, терминал и любые
-запросы к Anthropic — через ваш SOCKS5, всё остальное — напрямую. Одна кнопка, никаких переменных окружения
+запросы к Anthropic — через ваш SOCKS5- или HTTP-прокси, всё остальное — напрямую. Одна кнопка, никаких переменных окружения
 и ручных настроек в приложениях.
 
 <br/>
@@ -124,7 +124,7 @@ VS Code целиком, Claude Code для VS Code, Claude Desktop (вместе
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/how-it-works-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/how-it-works-light.png">
-    <img src="docs/how-it-works-dark.png" width="860" alt="Схема: приложения на Mac → Lumen (туннель sing-box) → через SOCKS5-прокси или напрямую; kill switch блокирует прямой выход к Anthropic">
+    <img src="docs/how-it-works-dark.png" width="860" alt="Схема: приложения на Mac → Lumen (туннель sing-box) → через SOCKS5- или HTTP-прокси либо напрямую; kill switch блокирует прямой выход к Anthropic">
   </picture>
 </p>
 
@@ -203,11 +203,13 @@ Lumen не подписан сертификатом Apple, поэтому пр�
 
 ### Какой прокси подходит
 
-Нужен **SOCKS5**. Мастер понимает строку в любом из форматов:
+Подойдёт **SOCKS5** или **HTTP**. Тип берётся из схемы `socks5://` / `http://`, а без схемы — из переключателя
+«Тип прокси» в мастере. Мастер понимает строку в любом из форматов:
 
 | Формат | Пример |
 |---|---|
 | `socks5://логин:пароль@хост:порт` | `socks5://user:pass@203.0.113.10:1080` |
+| `http://логин:пароль@хост:порт` | `http://user:pass@203.0.113.10:8080` |
 | `логин:пароль@хост:порт` | `user:pass@203.0.113.10:1080` |
 | `хост:порт:логин:пароль` | `203.0.113.10:1080:user:pass` |
 | `хост:порт` | `203.0.113.10:1080` — без логина |
@@ -257,7 +259,8 @@ Lumen работает через собственный туннельный и
 <summary><b>Какой прокси подходит?</b></summary>
 <br/>
 
-Любой **SOCKS5** в нужной вам стране — с логином и паролем или без. HTTP-прокси пока не поддерживается.
+Любой **SOCKS5** или **HTTP** в нужной вам стране — с логином и паролем или без. Отдельного «HTTPS-прокси»
+не бывает: строку `https://…` Lumen считает HTTP-прокси.
 Форматы строки — в разделе [«Установка»](#какой-прокси-подходит).
 </details>
 

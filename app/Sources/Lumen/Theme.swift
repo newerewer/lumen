@@ -659,3 +659,31 @@ struct Columns<Left: View, Right: View>: View {
         }
     }
 }
+
+// MARK: - Переключатель типа прокси
+
+struct ProxyTypePicker: View {
+    @Binding var selection: ProxyType
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(ProxyType.allCases) { t in
+                let on = selection == t
+                Button { selection = t } label: {
+                    Text(t.title).font(.system(size: 12.5, weight: on ? .semibold : .medium))
+                        .foregroundStyle(on ? Color.white : Palette.silverDim)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .background {
+                            if on { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.brandGradient) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Palette.field, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.fieldBorder))
+        .animation(.easeOut(duration: 0.15), value: selection)
+    }
+}

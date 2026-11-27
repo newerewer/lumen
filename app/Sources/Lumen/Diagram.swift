@@ -69,8 +69,8 @@ struct HowItWorksDiagram: View {
 
             // Через прокси.
             panel(proxy, accent: true) {
-                destination(icon: "globe", title: "Ваш SOCKS5-прокси",
-                            subtitle: "Anthropic видит IP прокси,\nа не ваш", tint: Palette.accentBright)
+                destination(icon: "globe", title: "Ваш прокси",
+                            subtitle: "SOCKS5 или HTTP —\nAnthropic видит IP прокси", tint: Palette.accentBright)
             }
 
             // Напрямую.
@@ -190,6 +190,82 @@ enum DiagramExport {
                    let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
                     try? png.write(to: out.appendingPathComponent("how-it-works-\(name).png"))
                 }
+            }
+        }
+        exit(0)
+    }
+}
+
+/// Превью репозитория для GitHub (Settings → Social preview), 1280×640.
+///   LUMEN_SOCIAL_OUT=/файл.png LUMEN_SOCIAL_SHOT=/скриншот.png ./Lumen
+struct SocialCard: View {
+    static let size = CGSize(width: 1280, height: 640)
+    var screenshot: NSImage?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color(hex: 0x07080D)
+            RadialGradient(colors: [Color(hex: 0x907BF8).opacity(0.38), .clear],
+                           center: UnitPoint(x: 0.78, y: 0.35), startRadius: 0, endRadius: 620)
+            RadialGradient(colors: [Color(hex: 0x4CD1EE).opacity(0.14), .clear],
+                           center: UnitPoint(x: 0.05, y: 1.0), startRadius: 0, endRadius: 520)
+
+            // Скриншот приложения справа, слегка выходит за край.
+            if let screenshot {
+                Image(nsImage: screenshot).resizable().aspectRatio(contentMode: .fit)
+                    .frame(width: 640)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 1.5))
+                    .shadow(color: Color(hex: 0x907BF8).opacity(0.45), radius: 50)
+                    .shadow(color: .black.opacity(0.6), radius: 30, y: 20)
+                    .offset(x: 700, y: 100)
+            }
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 22) {
+                    AppIconArt().scaleEffect(120 / 824).frame(width: 120, height: 120)
+                    Text("Lumen").font(.system(size: 92, weight: .heavy)).foregroundStyle(.white)
+                        .tracking(-2)
+                }
+                Text("Claude, VS Code и терминал —")
+                    .font(.system(size: 36, weight: .bold)).foregroundStyle(.white)
+                    .padding(.top, 34)
+                Text("через ваш прокси.")
+                    .font(.system(size: 36, weight: .bold))
+                    .foregroundStyle(LinearGradient(colors: [Color(hex: 0x5B7BF0), Color(hex: 0xA996FF), Color(hex: 0x4CD1EE)],
+                                                    startPoint: .leading, endPoint: .trailing))
+                Text("Остальное — напрямую. С kill switch.")
+                    .font(.system(size: 26, weight: .medium)).foregroundStyle(Color(hex: 0xB9BAC6))
+                    .padding(.top, 12)
+                HStack(spacing: 8) {
+                    ForEach(["Kill switch", "SOCKS5 · HTTP", "macOS 14+", "Open source"], id: \.self) { t in
+                        Text(t).font(.system(size: 17, weight: .semibold)).foregroundStyle(Color(hex: 0xD9D2FF))
+                            .padding(.horizontal, 13).padding(.vertical, 8)
+                            .background(Color(hex: 0x907BF8).opacity(0.16), in: Capsule())
+                            .overlay(Capsule().strokeBorder(Color(hex: 0x907BF8).opacity(0.45), lineWidth: 1))
+                    }
+                }
+                .padding(.top, 34)
+            }
+            .padding(.leading, 72).padding(.top, 78)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .clipped()
+    }
+}
+
+@MainActor
+enum SocialExport {
+    static func runIfRequested() {
+        guard let out = ProcessInfo.processInfo.environment["LUMEN_SOCIAL_OUT"] else { return }
+        let shot = ProcessInfo.processInfo.environment["LUMEN_SOCIAL_SHOT"].flatMap { NSImage(contentsOfFile: $0) }
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            let r = ImageRenderer(content: SocialCard(screenshot: shot).environment(\.colorScheme, .dark))
+            r.scale = 1
+            if let img = r.nsImage, let tiff = img.tiffRepresentation,
+               let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                try? png.write(to: URL(fileURLWithPath: out))
             }
         }
         exit(0)

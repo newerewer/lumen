@@ -31,6 +31,8 @@ def validate:
       then fail("proxy.server: ожидается IP или имя хоста") else . end
   | if ($p.port | type) != "number" or $p.port != ($p.port | floor) or $p.port < 1 or $p.port > 65535
       then fail("proxy.port: ожидается число 1-65535") else . end
+  | if (($p.type // "socks5") | IN("socks5", "http") | not)
+      then fail("proxy.type: socks5 или http") else . end
   | if ($p.username // "" | str_ok | not) or ($p.password // "" | str_ok | not)
       then fail("proxy.username/password: строки без управляющих символов") else . end
   | if (.apps // {} | type) != "object" or ((.apps // {}) | [.[]] | all(type == "boolean") | not)
@@ -95,7 +97,10 @@ validate
       { type: "mixed", tag: "term-in", listen: "127.0.0.1", listen_port: $port }
     ],
     outbounds: [
-      ({ type: "socks", tag: "proxy", version: "5", server: $p.server, server_port: $p.port }
+      # Выход в прокси: SOCKS5 или HTTP (CONNECT).
+      ((if ($p.type // "socks5") == "socks5"
+          then { type: "socks", tag: "proxy", version: "5", server: $p.server, server_port: $p.port }
+          else { type: "http", tag: "proxy", server: $p.server, server_port: $p.port } end)
         + (if ($p.username // "") != "" then { username: $p.username, password: ($p.password // "") } else {} end)),
       { type: "direct", tag: "direct" }
     ],
