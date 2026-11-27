@@ -312,23 +312,114 @@ sudo /Applications/Lumen.app/Contents/Resources/core/uninstall.sh
 
 ## Для разработчиков
 
+<details>
+<summary><b>🛠 Сборка из исходников</b></summary>
+<br/>
+
+Нужны Xcode 16+ (Swift 6) и Mac на Apple Silicon.
+
 ```sh
 brew install sing-box          # бинарник, который поедет внутрь приложения
 cd app
 ./build.sh                     # → app/build/Lumen.app
-./make-dmg.sh                  # → dist/Lumen-<версия>-arm64.dmg
+./make-dmg.sh                  # → dist/Lumen-<версия>-arm64.dmg (+ .sha256)
 ```
 
-Нужен Xcode 16+ (Swift 6). `app/` — приложение на SwiftUI, `core/` — скрипты ядра
-(`ctl`, `install.sh`, `uninstall.sh`, `render.jq`, `terminal-env.sh`).
+Версия берётся из файла [`VERSION`](VERSION). Для тестовых сборок можно задать суффикс:
+`DMG_SUFFIX=-dev.7 BUILD_NUMBER=7 ./make-dmg.sh`.
+</details>
 
-**Версии и ветки**
+<details>
+<summary><b>📁 Структура проекта</b></summary>
+<br/>
 
-- **`main`** — стабильные версии. Номер — в файле [`VERSION`](VERSION). Каждый пуш в `main` собирает DMG в
-  GitHub Actions; если такой версии ещё не было, выходит релиз `vX.Y.Z`.
-- **`dev`** — разработка. Каждый пуш обновляет тестовую сборку — пререлиз
-  [`dev`](https://github.com/newerewer/lumen/releases/tag/dev) с DMG `Lumen-X.Y.Z-dev.N-arm64.dmg`.
-- Новая версия: работа в `dev` → поднять `VERSION` → влить `dev` в `main`.
+| Путь | Что там |
+|---|---|
+| `app/Sources/Lumen/` | приложение на SwiftUI: экраны, мастер, иконка, схема для README |
+| `app/build.sh`, `app/make-dmg.sh` | сборка `.app` и DMG |
+| `core/ctl` | root-скрипт управления ядром (ставится как `local.lumen.ctl`) |
+| `core/render.jq` | сборка конфига sing-box из проверенных полей настроек |
+| `core/install.sh`, `core/uninstall.sh` | установка и удаление ядра и kill switch |
+| `core/terminal-env.sh` | блок прокси в `~/.zshenv` |
+| `site/` | сайт и гайд для GitHub Pages |
+| `docs/` | логотип, схема и скриншоты для README |
+| `third_party/sing-box/` | лицензия и уведомление о sing-box |
+</details>
+
+<details>
+<summary><b>🌿 Ветки и версии</b></summary>
+<br/>
+
+| Ветка | Что происходит при пуше |
+|---|---|
+| **`main`** | стабильные версии: GitHub Actions собирает DMG; если версии из `VERSION` ещё нет — выходит релиз `vX.Y.Z` |
+| **`dev`** | разработка: пересобирается тестовая сборка — пререлиз [`dev`](https://github.com/newerewer/lumen/releases/tag/dev) с DMG `Lumen-X.Y.Z-dev.N-arm64.dmg` |
+
+Пуш в `main` без смены `VERSION` новый релиз не выпускает — свежий DMG лежит в артефактах сборки.
+</details>
+
+<details>
+<summary><b>🚀 Как выпустить новую версию</b></summary>
+<br/>
+
+1. Работайте в ветке `dev` и проверяйте тестовую сборку из пререлиза `dev`.
+2. Поднимите номер в файле `VERSION` (например, `0.1.0` → `0.2.0`) и запушьте в `dev`.
+3. Откройте пулл-реквест `dev` → `main` и влейте его.
+4. GitHub Actions соберёт DMG и выпустит релиз `v0.2.0` — кнопки «Скачать» в README и на сайте сами поведут на него.
+</details>
+
+<details>
+<summary><b>🤖 Что делает GitHub Actions</b></summary>
+<br/>
+
+| Workflow | Когда | Что делает |
+|---|---|---|
+| [`build.yml`](.github/workflows/build.yml) | пуш в `main` или `dev` | собирает DMG на macOS (arm64) с официальным sing-box закреплённой версии, публикует релиз или тестовую сборку |
+| [`pages.yml`](.github/workflows/pages.yml) | изменения в `site/` на `main` | публикует сайт на [newerewer.github.io/lumen](https://newerewer.github.io/lumen/) |
+</details>
+
+<details>
+<summary><b>🔧 Ядро: команды и журналы</b></summary>
+<br/>
+
+Команды скрипта управления (`sudo /Library/PrivilegedHelperTools/local.lumen.ctl <команда>`):
+
+| Команда | Что делает |
+|---|---|
+| `apply` | собирает конфиг sing-box из `~/Library/Application Support/Lumen/settings.json` и проверяет его |
+| `start` / `stop` | поднимает или опускает туннель (kill switch остаётся) |
+| `status` | состояние туннеля и kill switch в JSON |
+| `killswitch` | восстанавливает правило pf (его же раз в 10 секунд вызывает служба) |
+
+Журналы: `/Library/Application Support/Lumen/sing-box.log` и `killswitch.log` там же.
+</details>
+
+<details>
+<summary><b>🧪 Отладочные режимы приложения</b></summary>
+<br/>
+
+Запуск бинарника с переменной окружения — приложение делает своё и выходит, сеть и ядро не трогает:
+
+| Переменная | Что получится |
+|---|---|
+| `LUMEN_WINDOW_SHOT=/папка` | снимки настоящего окна всех разделов, в светлой, тёмной и полноэкранной раскладке |
+| `LUMEN_SNAPSHOT_DIR=/папка` | снимки экранов и шагов мастера без открытия окна |
+| `LUMEN_DIAGRAM_OUT=/папка` | схема «Как это работает» для README (светлая и тёмная) |
+| `LUMEN_ICON_OUT=/файл.png` | иконка приложения 1024×1024 |
+| `LUMEN_MENUICON_OUT=/папка` | иконка строки меню во всех состояниях |
+
+```sh
+LUMEN_WINDOW_SHOT=/tmp/shots app/build/Lumen.app/Contents/MacOS/Lumen
+```
+</details>
+
+<details>
+<summary><b>🤝 Как предложить изменения</b></summary>
+<br/>
+
+Сделайте форк, создайте ветку от `dev` и откройте пулл-реквест **в `dev`**. Перед этим соберите
+`./build.sh` и проверьте свои изменения в приложении.
+</details>
 
 <br/>
 
