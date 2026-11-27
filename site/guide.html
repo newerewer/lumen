@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Гайд — Lumen</title>
+  <meta name="description" content="Как установить и настроить Lumen: скачать DMG, разрешить запуск, вставить SOCKS5-прокси, kill switch, терминал, другой VPN, удаление.">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="assets/logo.png" alt="">Lumen</a>
+    <nav>
+      <a href="./#features" class="hide-sm">Возможности</a>
+      <a href="./#how" class="hide-sm">Как работает</a>
+      <a href="guide.html" class="active">Гайд</a>
+      <a href="https://github.com/newerewer/lumen">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<div class="wrap guide">
+  <aside class="toc">
+    <div class="title">Гайд</div>
+    <ol>
+      <li><a href="#need">Что понадобится</a></li>
+      <li><a href="#install">Установка</a></li>
+      <li><a href="#gatekeeper">Первый запуск</a></li>
+      <li><a href="#wizard">Мастер настройки</a></li>
+      <li><a href="#daily">Каждый день</a></li>
+      <li><a href="#killswitch">Kill switch</a></li>
+      <li><a href="#vpn">Другой VPN</a></li>
+      <li><a href="#terminal">Терминал</a></li>
+      <li><a href="#settings">Настройки</a></li>
+      <li><a href="#uninstall">Удаление</a></li>
+      <li><a href="#faq">Вопросы</a></li>
+    </ol>
+  </aside>
+
+  <article class="article">
+    <h1>Гайд по Lumen</h1>
+    <p class="lead">От скачивания до работающего туннеля — минут пять. Ниже всё по шагам.</p>
+
+    <div class="step" id="need">
+      <h2><span class="num">1</span>Что понадобится</h2>
+      <ul>
+        <li>Mac на Apple Silicon (M1 и новее) с macOS 14 Sonoma или новее.</li>
+        <li><b>SOCKS5-прокси</b> — адрес, порт и, если есть, логин и пароль. Обычно продавец присылает их одной строкой.</li>
+        <li>Пароль администратора Mac — его спросят один раз, при первой настройке.</li>
+      </ul>
+      <div class="note"><b>Какой прокси выбрать?</b> Любой SOCKS5 в нужной вам стране. HTTP-прокси Lumen пока не поддерживает.</div>
+    </div>
+
+    <div class="step" id="install">
+      <h2><span class="num">2</span>Установка</h2>
+      <p>Скачайте DMG последней версии и перетащите Lumen в «Программы».</p>
+      <p><a class="btn btn-primary" data-download href="https://github.com/newerewer/lumen/releases/latest"> Скачать для Mac <small data-version></small></a></p>
+      <p>Откройте скачанный <code>Lumen-…-arm64.dmg</code> и перетащите иконку <b>Lumen</b> на ярлык «Программы».</p>
+      <div class="note"><b>Проверить файл.</b> Рядом с DMG в релизе лежит контрольная сумма <code>.sha256</code>:
+        <code>shasum -a 256 Lumen-*.dmg</code> должна совпасть с ней.</div>
+    </div>
+
+    <div class="step" id="gatekeeper">
+      <h2><span class="num">3</span>Первый запуск</h2>
+      <p>Lumen не подписан сертификатом Apple, поэтому при первом запуске macOS его остановит. Это нужно сделать
+        один раз — любым из способов:</p>
+      <div class="table"><table>
+        <tr><th>Способ</th><th>Что сделать</th></tr>
+        <tr><td>🖱 Правой кнопкой</td><td>В «Программах» правой кнопкой по Lumen → <b>Открыть</b> → <b>Открыть</b></td></tr>
+        <tr><td>⚙️ Системные настройки</td><td>«Конфиденциальность и безопасность» → внизу <b>«Всё равно открыть»</b></td></tr>
+        <tr><td>⌨️ Терминал</td><td><code>xattr -dr com.apple.quarantine /Applications/Lumen.app</code></td></tr>
+      </table></div>
+    </div>
+
+    <div class="step" id="wizard">
+      <h2><span class="num">4</span>Мастер настройки</h2>
+      <p>При первом запуске откроется мастер из четырёх шагов.</p>
+      <img src="assets/wizard.png" alt="Мастер первого запуска: вставьте прокси">
+      <h3>Прокси</h3>
+      <p>Вставьте строку прокси целиком. Lumen сразу разберёт её и проверит, что прокси отвечает и пропускает к
+        <code>api.anthropic.com</code>. Подходят форматы:</p>
+      <div class="table"><table>
+        <tr><th>Формат</th><th>Пример</th></tr>
+        <tr><td><code>socks5://логин:пароль@хост:порт</code></td><td><code>socks5://user:pass@203.0.113.10:1080</code></td></tr>
+        <tr><td><code>логин:пароль@хост:порт</code></td><td><code>user:pass@203.0.113.10:1080</code></td></tr>
+        <tr><td><code>хост:порт:логин:пароль</code></td><td><code>203.0.113.10:1080:user:pass</code></td></tr>
+        <tr><td><code>хост:порт</code></td><td><code>203.0.113.10:1080</code> — без логина</td></tr>
+      </table></div>
+      <h3>Приложения</h3>
+      <p>Отметьте, что пускать через прокси целиком: VS Code, Claude Code для VS Code, Claude Desktop,
+        Claude Code CLI, терминал. Запросы к Anthropic идут через прокси всегда, из любой программы.</p>
+      <h3>Настройка</h3>
+      <p>Дальше Lumen всё делает сам и показывает каждый шаг: проверяет прокси, находит рабочие VPN, чтобы их не
+        задеть, ставит ядро и kill switch, поднимает туннель, включает автозапуск.</p>
+      <div class="note"><b>Пароль администратора</b> macOS спросит один раз — он нужен для ядра и kill switch.
+        Дальше включение и выключение туннеля пароля не требуют.</div>
+      <h3>Готово</h3>
+      <p>Финальный экран показывает маршрут «Этот компьютер → прокси → Anthropic» и итог по kill switch.</p>
+    </div>
+
+    <div class="step" id="daily">
+      <h2><span class="num">5</span>Каждый день</h2>
+      <img src="assets/overview.png" alt="Главный экран: большая кнопка питания">
+      <ul>
+        <li><b>Большая кнопка питания</b> на главном экране — подключить или отключить.</li>
+        <li><b>Иконка в строке меню</b> — тот же тоннель: точка залита — туннель включён, пустая — выключен,
+          «!» — сбой или мешает другой VPN. Из её меню тоже можно подключиться.</li>
+        <li>После перезагрузки Lumen запускается сам и поднимает туннель, если он был включён.</li>
+      </ul>
+    </div>
+
+    <div class="step" id="killswitch">
+      <h2><span class="num">6</span>Kill switch</h2>
+      <p>Это защита от главного риска — что запрос к Anthropic случайно уйдёт с вашего настоящего IP.</p>
+      <ul>
+        <li><b>Первый слой — туннель.</b> У трафика Anthropic и выбранных приложений нет прямого пути. Прокси
+          недоступен — соединение просто обрывается.</li>
+        <li><b>Второй слой — файрвол macOS.</b> Прямой выход на IP-адреса Anthropic через Wi-Fi и Ethernet запрещён
+          всегда, даже если туннель выключен или упал. Через другие VPN-туннели запросы при этом проходят.</li>
+      </ul>
+      <div class="note ok"><b>Как проверить.</b> Раздел «Kill switch» в приложении показывает три проверки:
+        файрвол включён, точка подключения на месте, правило для Anthropic загружено. Все три — зелёные.</div>
+    </div>
+
+    <div class="step" id="vpn">
+      <h2><span class="num">7</span>Другой VPN</h2>
+      <p>Lumen работает через собственный туннельный интерфейс, поэтому одновременно с другим «полным» VPN
+        (Happ и похожими клиентами) туннель не поднимется. Lumen об этом скажет и <b>не будет</b> сам отключать
+        чужой VPN — выключите его и нажмите кнопку ещё раз.</p>
+      <div class="note"><b>Рабочий VPN</b> (IPSec, IKEv2, L2TP из системных настроек) не мешает: его сервер
+        автоматически исключается из туннеля.</div>
+    </div>
+
+    <div class="step" id="terminal">
+      <h2><span class="num">8</span>Терминал</h2>
+      <p>Если в списке приложений включён «Терминал», Lumen добавляет в <code>~/.zshenv</code> блок, который
+        направляет через туннель всё, что запущено из zsh: <code>git</code>, <code>curl</code>, <code>node</code>,
+        <code>claude</code>.</p>
+      <div class="note warn"><b>Откройте новое окно терминала</b> — уже открытые окна настройки не подхватят.
+        Процессы не из zsh (bash, <code>sudo</code>) идут напрямую, но к Anthropic — всё равно только через прокси.</div>
+    </div>
+
+    <div class="step" id="settings">
+      <h2><span class="num">9</span>Настройки</h2>
+      <img src="assets/proxy-light.png" alt="Настройки прокси в светлой теме">
+      <div class="table"><table>
+        <tr><th>Раздел</th><th>Что там</th></tr>
+        <tr><td>Прокси</td><td>Сервер, вход и проверка прокси. Можно вставить новую строку целиком.</td></tr>
+        <tr><td>Приложения</td><td>Что идёт через прокси целиком; можно добавить любую свою программу.</td></tr>
+        <tr><td>Настройки → Напрямую</td><td>Домены, которые всегда идут мимо прокси — например, рабочие.</td></tr>
+        <tr><td>Настройки → Не заворачивать</td><td>Адреса, которые вообще не попадают в туннель (сервер рабочего VPN).</td></tr>
+        <tr><td>Настройки → Оформление</td><td>Системная, светлая или тёмная тема.</td></tr>
+      </table></div>
+    </div>
+
+    <div class="step" id="uninstall">
+      <h2><span class="num">10</span>Удаление</h2>
+      <p>«Настройки» → <b>«Удалить ядро»</b> — снимает туннель, kill switch и правило sudo. Затем удалите Lumen из
+        «Программ».</p>
+      <p>Вручную то же самое:</p>
+      <p><code>sudo /Applications/Lumen.app/Contents/Resources/core/uninstall.sh</code><br>
+         <code>/Applications/Lumen.app/Contents/Resources/core/terminal-env.sh off</code></p>
+    </div>
+
+    <div class="step" id="faq">
+      <h2><span class="num">11</span>Вопросы</h2>
+      <details><summary>🔌 Что будет, если прокси упадёт?</summary><div>Запросы к Anthropic и приложения из списка перестанут ходить — но не уйдут с вашего настоящего IP. Остальные программы продолжат работать напрямую.</div></details>
+      <details><summary>🔐 Где хранится пароль от прокси?</summary><div>В <code>~/Library/Application Support/Lumen/settings.json</code> с правами только для вашего пользователя. Наружу он уходит только на сам прокси.</div></details>
+      <details><summary>👀 Видит ли провайдер, что я хожу в Claude?</summary><div>Сами соединения идут через прокси. DNS-запросы к системному резолверу идут напрямую, поэтому провайдер может видеть имена доменов.</div></details>
+      <details><summary>📡 Lumen куда-то отправляет данные?</summary><div>Нет. В нём нет телеметрии, автообновлений и аналитики. Он обращается только к вашему прокси.</div></details>
+      <details><summary>💻 Работает на Intel-маке?</summary><div>Пока нет: только Apple Silicon (arm64) и macOS 14 или новее.</div></details>
+      <details><summary>🧩 Что именно ставится в систему?</summary><div>
+        <code>/Library/Application Support/Lumen/</code> — ядро и конфиг;
+        <code>/Library/PrivilegedHelperTools/local.lumen.ctl</code> — скрипт управления;
+        <code>/Library/LaunchDaemons/local.lumen.killswitch.plist</code> — служба kill switch;
+        <code>/etc/sudoers.d/local-lumen</code> — разрешение запускать только этот скрипт без пароля.</div></details>
+    </div>
+  </article>
+</div>
+
+<footer>
+  <div class="wrap">
+    <div>Lumen · <a href="https://github.com/newerewer/lumen/blob/main/LICENSE">MIT</a> ·
+      внутри — <a href="https://github.com/SagerNet/sing-box">sing-box</a> (GPL-3.0)</div>
+    <div>Lumen не связан с Anthropic. Claude — товарный знак его владельца.</div>
+  </div>
+</footer>
+
+<script src="download.js"></script>
+</body>
+</html>

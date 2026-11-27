@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lumen — Claude и VS Code через ваш прокси, остальное напрямую</title>
+  <meta name="description" content="Раздельный туннель для macOS: Claude, VS Code, терминал и запросы к Anthropic идут через ваш SOCKS5-прокси, остальное — напрямую. Kill switch, одна кнопка, без телеметрии.">
+  <meta property="og:title" content="Lumen — раздельный туннель для macOS">
+  <meta property="og:description" content="Claude, VS Code и терминал — через ваш прокси. Всё остальное — напрямую. С kill switch.">
+  <meta property="og:image" content="https://newerewer.github.io/lumen/assets/overview.png">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="assets/logo.png" alt="">Lumen</a>
+    <nav>
+      <a href="#features" class="hide-sm">Возможности</a>
+      <a href="#how" class="hide-sm">Как работает</a>
+      <a href="guide.html">Гайд</a>
+      <a href="https://github.com/newerewer/lumen">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <img class="logo" src="assets/logo.png" alt="Lumen">
+    <h1>Claude, VS Code и терминал — <span class="grad">через ваш прокси</span>. Остальное — напрямую.</h1>
+    <p class="lead">И ни одного запроса к Anthropic с вашего настоящего IP — даже если прокси упал.
+      Вставили строку прокси, нажали одну кнопку — всё.</p>
+    <div class="actions">
+      <a class="btn btn-primary" data-download href="https://github.com/newerewer/lumen/releases/latest">
+         Скачать для Mac <small data-version></small>
+      </a>
+      <a class="btn btn-secondary" href="guide.html">Гайд по установке →</a>
+    </div>
+    <div class="meta">macOS 14+ · Apple Silicon · бесплатно, открытый код (MIT)</div>
+    <div class="shot"><img src="assets/overview.png" alt="Главный экран Lumen: туннель подключён"></div>
+  </div>
+
+  <section id="why">
+    <div class="wrap">
+      <div class="kicker">Зачем это</div>
+      <h2 class="section-title">VPN на весь компьютер — это лишнее</h2>
+      <p class="section-lead">Обычный VPN гонит через себя всё подряд: медленнее, дороже по трафику, а банки и местные
+        сервисы начинают ругаться на чужую страну. Lumen пропускает через прокси только то, что нужно, — на уровне
+        системы, без переменных окружения и ручных настроек в каждой программе.</p>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="kicker">Возможности</div>
+      <h2 class="section-title">Всё, что нужно — и ничего лишнего</h2>
+      <p class="section-lead">Выбранные приложения и любые запросы к Anthropic — через прокси. Остальное работает как
+        будто Lumen нет.</p>
+      <div class="grid">
+        <div class="card"><div class="ico">🎯</div><h3>Только нужное через прокси</h3>
+          <p>VS Code целиком, Claude Code для VS Code, Claude Desktop с режимом Code, Claude Code CLI и терминал. Плюс любые ваши программы.</p></div>
+        <div class="card"><div class="ico">🛡</div><h3>Kill switch в два слоя</h3>
+          <p>Прокси упал — соединение обрывается, а не уходит напрямую. Файрвол macOS не выпускает запросы к Anthropic с вашего IP, даже когда туннель выключен.</p></div>
+        <div class="card"><div class="ico">⚡</div><h3>Одна кнопка</h3>
+          <p>Lumen сам проверит прокси, поставит ядро и kill switch, поднимет туннель и включит автозапуск. Пароль администратора — один раз.</p></div>
+        <div class="card"><div class="ico">🏢</div><h3>Рабочий VPN не трогается</h3>
+          <p>Серверы IPSec, IKEv2 и L2TP из системных настроек сами исключаются из туннеля. Чужие VPN-клиенты Lumen не отключает.</p></div>
+        <div class="card"><div class="ico">🔒</div><h3>Ничего лишнего наружу</h3>
+          <p>Без телеметрии, автообновлений и аналитики. Lumen обращается только к вашему прокси.</p></div>
+        <div class="card"><div class="ico">🌗</div><h3>Удобно каждый день</h3>
+          <p>Большая кнопка питания, иконка в строке меню, светлая и тёмная тема. После перезагрузки туннель поднимается сам.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="wrap">
+      <div class="kicker">Как это работает</div>
+      <h2 class="section-title">Туннель решает, куда идёт каждое соединение</h2>
+      <p class="section-lead">Lumen поднимает системный туннель на базе sing-box и раскладывает трафик по правилам:
+        по приложению, домену и IP. А отдельный файрвол-сторож следит, чтобы к Anthropic нельзя было выйти напрямую.</p>
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="assets/how-it-works-light.png">
+        <img class="diagram" src="assets/how-it-works-dark.png" alt="Схема работы Lumen">
+      </picture>
+    </div>
+  </section>
+
+  <section id="screens">
+    <div class="wrap">
+      <div class="kicker">Как выглядит</div>
+      <h2 class="section-title">Настройка за минуту</h2>
+      <p class="section-lead">Мастер первого запуска проведёт по шагам, а дальше хватит одной кнопки.</p>
+      <div class="gallery">
+        <figure><img src="assets/wizard.png" alt="Мастер первого запуска"><figcaption>Мастер первого запуска</figcaption></figure>
+        <figure><img src="assets/proxy-light.png" alt="Настройки прокси"><figcaption>Настройки прокси, светлая тема</figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <div class="cta">
+        <h2>Попробуйте Lumen</h2>
+        <p>Бесплатно и с открытым кодом. Понадобится только SOCKS5-прокси.</p>
+        <div class="actions" style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap">
+          <a class="btn btn-primary" data-download href="https://github.com/newerewer/lumen/releases/latest"> Скачать для Mac</a>
+          <a class="btn btn-secondary" href="guide.html">Читать гайд</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>Lumen · <a href="https://github.com/newerewer/lumen/blob/main/LICENSE">MIT</a> ·
+      внутри — <a href="https://github.com/SagerNet/sing-box">sing-box</a> (GPL-3.0)</div>
+    <div>Lumen не связан с Anthropic. Claude — товарный знак его владельца.</div>
+  </div>
+</footer>
+
+<script src="download.js"></script>
+</body>
+</html>
