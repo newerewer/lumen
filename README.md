@@ -99,11 +99,13 @@ VS Code целиком, Claude Code для VS Code, Claude Desktop (вместе
 
 ## Как это работает
 
-```
-любое приложение ──► utun (sing-box) ──┬─ VS Code / Claude / терминал / Anthropic ──► ваш SOCKS5
-                                       └─ остальное ──────────────────────────────────► напрямую
-pf (kill switch): прямой выход на IP Anthropic через Wi-Fi и Ethernet запрещён всегда
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/how-it-works-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/how-it-works-light.png">
+    <img src="docs/how-it-works-dark.png" width="860" alt="Схема: приложения на Mac → Lumen (туннель sing-box) → через SOCKS5-прокси или напрямую; kill switch блокирует прямой выход к Anthropic">
+  </picture>
+</p>
 
 - **Ядро** — [sing-box](https://github.com/SagerNet/sing-box) в режиме TUN, служба launchd. Правила: процессы по пути
   к бинарнику, домены и IP Anthropic → прокси; частные сети и исключения → напрямую.

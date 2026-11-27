@@ -36,6 +36,7 @@ struct LumenApp: App {
     init() {
         MainActor.assumeIsolated {
             IconExport.runIfRequested()
+            DiagramExport.runIfRequested()
             Snapshot.runIfRequested()
         }
     }
