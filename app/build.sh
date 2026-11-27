@@ -2,7 +2,7 @@
 # Сборка «Lumen.app»: ./build.sh  →  app/build/Lumen.app
 set -euo pipefail
 cd "$(dirname "$0")"
-APP_VERSION="0.1.0"
+APP_VERSION="$(tr -d '[:space:]' < ../VERSION)"
 
 # Пути к исходникам в бинарнике заменяются на относительные: в релиз не попадает имя пользователя.
 SWIFT_FLAGS=(-c release -Xswiftc -file-prefix-map -Xswiftc "$(cd .. && pwd)=.")
@@ -39,7 +39,7 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
-BUILD="$(git -C .. rev-list --count HEAD 2>/dev/null || echo 1)"
+BUILD="${BUILD_NUMBER:-$(git -C .. rev-list --count HEAD 2>/dev/null || echo 1)}"
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

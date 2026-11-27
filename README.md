@@ -127,6 +127,15 @@ cd app
 Нужен Xcode 16+ (Swift 6). Структура: `app/` — приложение на SwiftUI, `core/` — скрипты ядра
 (`ctl`, `install.sh`, `uninstall.sh`, `render.jq`, `terminal-env.sh`).
 
+## Версии и ветки
+
+- **`main`** — стабильные версии. Номер версии лежит в файле [`VERSION`](VERSION). Каждый пуш в `main`
+  собирает DMG в GitHub Actions; если такой версии ещё не было, выходит релиз `vX.Y.Z`
+  ([Releases](https://github.com/newerewer/lumen/releases)).
+- **`dev`** — разработка. Каждый пуш собирает тестовую сборку: пререлиз
+  [`dev`](https://github.com/newerewer/lumen/releases/tag/dev) с DMG вида `Lumen-X.Y.Z-dev.N-arm64.dmg`.
+- Выпуск новой версии: работа идёт в `dev` → поднять `VERSION` → влить `dev` в `main`.
+
 ## Лицензия
 
 Код Lumen — [MIT](LICENSE). DMG содержит немодифицированный бинарник sing-box, который распространяется по

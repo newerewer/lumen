@@ -1,5 +1,5 @@
 #!/bin/bash
-# Сборка DMG для релиза: ./make-dmg.sh  →  dist/Lumen-<версия>-arm64.dmg
+# Сборка DMG: ./make-dmg.sh  →  dist/Lumen-<версия>[-dev.N]-arm64.dmg (версия — из файла VERSION)
 # Внутри: Lumen.app и ярлык «Программы» для перетаскивания.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -7,7 +7,8 @@ cd "$(dirname "$0")"
 ./build.sh
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/Lumen.app/Contents/Info.plist)"
 ARCH="$(uname -m)"
-OUT="../dist/Lumen-${VERSION}-${ARCH}.dmg"
+# DMG_SUFFIX — для тестовых сборок из ветки dev (например, -dev.42).
+OUT="../dist/Lumen-${VERSION}${DMG_SUFFIX:-}-${ARCH}.dmg"
 mkdir -p ../dist
 
 STAGE="$(mktemp -d)"

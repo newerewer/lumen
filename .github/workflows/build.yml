@@ -1,0 +1,84 @@
+# Сборка Lumen.dmg на каждый пуш.
+#   dev  → тестовая сборка: пререлиз «dev» обновляется на каждый пуш (DMG с суффиксом -dev.<номер>).
+#   main → прод: если версии из файла VERSION ещё нет, выходит релиз vX.Y.Z с DMG.
+# Чтобы выпустить новую версию: поднять VERSION и влить dev в main.
+name: Build
+
+on:
+  push:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SINGBOX_VERSION: "1.14.4"
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Версия
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            echo "DMG_SUFFIX=" >> "$GITHUB_ENV"
+          else
+            echo "DMG_SUFFIX=-dev.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          fi
+          swift --version
+
+      - name: sing-box ${{ env.SINGBOX_VERSION }}
+        run: |
+          NAME="sing-box-${SINGBOX_VERSION}-darwin-arm64"
+          if curl -fsSL -o "$RUNNER_TEMP/sb.tar.gz" \
+               "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/${NAME}.tar.gz"; then
+            tar -xzf "$RUNNER_TEMP/sb.tar.gz" -C "$RUNNER_TEMP"
+            echo "SINGBOX=$RUNNER_TEMP/$NAME/sing-box" >> "$GITHUB_ENV"
+          else
+            echo "Официальный архив не скачался, ставлю из Homebrew"
+            brew install sing-box
+            echo "SINGBOX=$(brew --prefix)/bin/sing-box" >> "$GITHUB_ENV"
+          fi
+
+      - name: Сборка DMG
+        run: app/make-dmg.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lumen-${{ env.VERSION }}${{ env.DMG_SUFFIX }}
+          path: dist/*
+
+      - name: Релиз (main)
+        if: github.ref_name == 'main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Версия v$VERSION уже выпущена — чтобы выпустить новую, поднимите VERSION."
+          else
+            gh release create "v$VERSION" dist/*.dmg dist/*.sha256 \
+              --target "$GITHUB_SHA" --title "Lumen $VERSION" --generate-notes --latest
+          fi
+
+      - name: Тестовая сборка (dev)
+        if: github.ref_name == 'dev'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete dev --cleanup-tag --yes 2>/dev/null || true
+          gh release create dev dist/*.dmg dist/*.sha256 \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Lumen $VERSION — тестовая сборка #$GITHUB_RUN_NUMBER" \
+            --notes "Сборка из ветки dev, коммит $GITHUB_SHA. Для проверки перед релизом."
