@@ -207,3 +207,97 @@ details > div { padding: 0 18px 16px; color: var(--silver); }
 .guide > * { min-width: 0; }
 .article code { overflow-wrap: anywhere; word-break: break-word; }
 .table { overflow-x: auto; }
+
+/* ── Шапка: кнопка «Скачать» ─────────────────────────────────────── */
+.nav .btn-nav { padding: 8px 14px; border-radius: 10px; font-size: 14px; font-weight: 600; color: #fff;
+  background: var(--brand); border: 1px solid rgba(255,255,255,.18); }
+.nav .btn-nav:hover { text-decoration: none; filter: brightness(1.08); }
+
+/* ── Строка доверия над заголовком ───────────────────────────────── */
+.eyebrow { display: inline-flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; margin-bottom: 22px;
+  padding: 7px 16px; border-radius: 999px; font-size: 13.5px; color: var(--dim);
+  background: color-mix(in srgb, var(--surface) 70%, transparent); border: 1px solid var(--hairline); }
+.eyebrow span::before { content: "✓"; color: var(--ok); margin-right: 6px; font-weight: 700; }
+
+/* ── Шаги со временем ────────────────────────────────────────────── */
+.steps { display: grid; gap: 16px; grid-template-columns: repeat(4, 1fr); counter-reset: st; }
+.steps .card { position: relative; padding-top: 22px; }
+.steps .card::before { counter-increment: st; content: counter(st); position: absolute; top: 18px; right: 20px;
+  font-size: 40px; font-weight: 800; color: color-mix(in srgb, var(--accent) 22%, transparent); line-height: 1; }
+.time { display: inline-block; font-size: 12px; font-weight: 700; letter-spacing: .04em; padding: 3px 9px; border-radius: 999px;
+  color: var(--accent-bright); background: color-mix(in srgb, var(--accent) 14%, transparent); margin-bottom: 12px; }
+
+/* ── Строка состояния в карточке ─────────────────────────────────── */
+.status { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; padding: 6px 11px; border-radius: 9px;
+  font: 12.5px/1.3 ui-monospace, "SF Mono", Menlo, monospace; color: var(--silver);
+  background: var(--surface-2); border: 1px solid var(--hairline); }
+.status i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); display: inline-block; }
+.status.warn i { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.status.off i { background: var(--faint); box-shadow: none; }
+
+/* ── «Что идёт напрямую» под схемой ──────────────────────────────── */
+.split { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 22px; }
+.split .card h3 { display: flex; align-items: center; gap: 10px; }
+.split ul { margin: 10px 0 0; padding-left: 20px; color: var(--dim); }
+.split li { margin: 4px 0; }
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+
+/* ── Сравнение ───────────────────────────────────────────────────── */
+.compare { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.compare .card ul { list-style: none; margin: 14px 0 0; padding: 0; }
+.compare li { display: flex; gap: 10px; padding: 8px 0; border-top: 1px solid var(--hairline); color: var(--silver); font-size: 15px; }
+.compare li:first-child { border-top: none; }
+.compare .bad li::before { content: "✕"; color: var(--loss); font-weight: 700; }
+.compare .good li::before { content: "✓"; color: var(--ok); font-weight: 700; }
+.compare .good { border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent), var(--shadow); }
+.compare .tag { font-size: 12px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .1em; }
+.compare .good .tag { color: var(--accent-bright); }
+
+/* ── «Можно проверить» ───────────────────────────────────────────── */
+.trust { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.trust a.card { color: inherit; transition: transform .12s ease, border-color .2s ease; }
+.trust a.card:hover { text-decoration: none; transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.trust .more { margin-top: 12px; font-size: 13.5px; color: var(--accent-bright); }
+
+/* ── Вопросы: поиск и темы ───────────────────────────────────────── */
+.faq-tools { display: flex; flex-direction: column; gap: 14px; margin: 8px 0 26px; }
+.search { width: 100%; padding: 14px 18px 14px 46px; border-radius: 14px; font-size: 16px; color: var(--fg);
+  background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%239697a2' stroke-width='2'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='m13 13 4 4'/%3E%3C/svg%3E") no-repeat 16px center;
+  border: 1px solid var(--border); outline: none; }
+.search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { padding: 7px 14px; border-radius: 999px; font-size: 14px; cursor: pointer; color: var(--dim);
+  background: var(--surface); border: 1px solid var(--hairline); }
+.chip:hover { color: var(--fg); }
+.chip.on { color: #fff; background: var(--brand); border-color: transparent; }
+.faq-group h2 { font-size: 22px; margin: 34px 0 6px; }
+.faq-group .q-err { display: inline-block; margin: 2px 0 8px; font: 12.5px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--loss); background: color-mix(in srgb, var(--loss) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--loss) 30%, transparent); border-radius: 7px; padding: 3px 8px; }
+.empty { display: none; text-align: center; padding: 40px 20px; color: var(--dim); }
+.faq-page { max-width: 860px; margin: 0 auto; padding: 48px 24px 80px; }
+.faq-page h1 { font-size: clamp(32px, 4.4vw, 46px); margin: 0 0 10px; }
+
+/* ── Подвал в три колонки ────────────────────────────────────────── */
+.footer-grid { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 28px; padding: 44px 24px 20px; }
+.footer-grid h4 { margin: 0 0 10px; color: var(--fg); font-size: 14px; }
+.footer-grid ul { list-style: none; margin: 0; padding: 0; }
+.footer-grid li { margin: 6px 0; }
+.footer-grid a { color: var(--dim); }
+.footer-grid a:hover { color: var(--fg); }
+.footer-note { border-top: 1px solid var(--hairline); padding: 18px 24px 40px; color: var(--faint); font-size: 13px; }
+
+@media (max-width: 900px) {
+  .steps, .trust { grid-template-columns: 1fr 1fr; }
+  .footer-grid { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 620px) {
+  .steps, .trust, .compare, .split { grid-template-columns: 1fr; }
+  .nav .btn-nav { display: none; }
+}
+
+/* Подвал: колонки вместо старой строки. */
+footer { padding: 0; }
+footer .wrap.footer-grid { display: grid; }
+footer .wrap.footer-note { display: block; }

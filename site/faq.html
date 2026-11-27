@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вопросы — Lumen</title>
+  <meta name="description" content="Частые вопросы о Lumen: подключение, прокси, kill switch, терминал, безопасность, ошибки и их решения.">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="./"><img src="assets/logo.png" alt="">Lumen</a>
+    <nav>
+      <a href="./#how" class="hide-sm">Как работает</a>
+      <a href="guide.html">Гайд</a>
+      <a href="faq.html" class="active">Вопросы</a>
+      <a href="https://github.com/newerewer/lumen" class="hide-sm">GitHub</a>
+    </nav>
+    <a class="btn-nav" data-download href="https://github.com/newerewer/lumen/releases/latest">Скачать</a>
+  </div>
+</header>
+
+<main class="faq-page">
+  <h1>Частые вопросы</h1>
+  <p class="section-lead">Не нашли ответ — <a href="https://github.com/newerewer/lumen/issues/new">напишите на GitHub</a>.
+    Если приложение показало ошибку, вставьте её текст в поиск.</p>
+
+  <div class="faq-tools">
+    <input class="search" id="q" type="search" placeholder="Поиск: «другой VPN», «логин», «терминал»…" autocomplete="off">
+    <div class="chips" id="chips">
+      <button class="chip on" data-t="all">Все</button>
+      <button class="chip" data-t="connect">Подключение</button>
+      <button class="chip" data-t="proxy">Прокси</button>
+      <button class="chip" data-t="kill">Kill switch</button>
+      <button class="chip" data-t="term">Терминал</button>
+      <button class="chip" data-t="sec">Безопасность</button>
+      <button class="chip" data-t="sys">Система</button>
+      <button class="chip" data-t="err">Ошибки</button>
+    </div>
+  </div>
+
+  <div class="faq-group" data-group>
+    <h2>🔌 Подключение</h2>
+    <details data-t="connect" id="vpn"><summary>Туннель не включается: «Мешает другой VPN»</summary><div>
+      <span class="q-err">Трафик держит другой VPN (интерфейс utun…, например Happ)</span>
+      <p>Lumen работает через собственный туннельный интерфейс, поэтому одновременно с другим «полным» VPN
+        (Happ и похожими клиентами) туннель не поднимется. Выключите другой VPN и нажмите кнопку питания ещё раз.
+        Lumen сам чужие VPN не отключает, а kill switch работает и вместе с ними.</p></div></details>
+    <details data-t="connect"><summary>Подключился, но Claude не отвечает</summary><div>
+      <ol><li>Откройте «Прокси» → «Проверить». Если проверка не проходит — дело в прокси (см. «Ошибки» ниже).</li>
+        <li>Если проверка проходит, а Claude Desktop или VS Code не работают — перезапустите их: уже открытые
+          соединения могли остаться от старого маршрута.</li>
+        <li>Терминал: откройте новое окно (см. «Терминал»).</li></ol></div></details>
+    <details data-t="connect"><summary>Нужно ли включать туннель после перезагрузки?</summary><div>
+      <p>Нет. Lumen запускается при входе в систему и сам поднимает туннель, если он был включён.
+        Отключить автозапуск можно в «Настройках».</p></div></details>
+    <details data-t="connect"><summary>Можно ли пустить через прокси другую программу?</summary><div>
+      <p>Да: «Приложения» → «Другие программы» → «Добавить…» и выберите <code>.app</code> или исполняемый файл.</p></div></details>
+  </div>
+
+  <div class="faq-group" data-group>
+    <h2>🌐 Прокси</h2>
+    <details data-t="proxy"><summary>Какой прокси подходит?</summary><div>
+      <p>Любой <b>SOCKS5</b> в нужной вам стране — с логином и паролем или без. HTTP-прокси пока не поддерживается.</p></div></details>
+    <details data-t="proxy"><summary>В каком формате вставлять строку прокси?</summary><div>
+      <div class="table"><table>
+        <tr><th>Формат</th><th>Пример</th></tr>
+        <tr><td><code>socks5://логин:пароль@хост:порт</code></td><td><code>socks5://user:pass@203.0.113.10:1080</code></td></tr>
+        <tr><td><code>логин:пароль@хост:порт</code></td><td><code>user:pass@203.0.113.10:1080</code></td></tr>
+        <tr><td><code>хост:порт:логин:пароль</code></td><td><code>203.0.113.10:1080:user:pass</code></td></tr>
+        <tr><td><code>хост:порт</code></td><td><code>203.0.113.10:1080</code></td></tr>
+      </table></div></div></details>
+    <details data-t="proxy"><summary>Что будет, если прокси упадёт?</summary><div>
+      <p>Запросы к Anthropic и приложения из списка перестанут ходить — но не уйдут с вашего настоящего IP.
+        Остальные программы продолжат работать напрямую.</p></div></details>
+    <details data-t="proxy"><summary>Как сменить прокси?</summary><div>
+      <p>«Прокси» → вставьте новую строку в «Быструю вставку» → «Разобрать» → «Сохранить». Туннель подхватит
+        новый прокси сам.</p></div></details>
+  </div>
+
+  <div class="faq-group" data-group>
+    <h2>🛡 Kill switch</h2>
+    <details data-t="kill"><summary>Как работает kill switch?</summary><div>
+      <p>Два слоя. В туннеле у трафика Anthropic нет прямого пути: прокси недоступен — соединение обрывается.
+        А файрвол macOS (pf) запрещает прямой выход на IP-адреса Anthropic через Wi-Fi и Ethernet всегда — даже
+        когда туннель выключен или упал.</p></div></details>
+    <details data-t="kill"><summary>Как проверить, что kill switch включён?</summary><div>
+      <p>Раздел «Kill switch» в приложении: файрвол включён, точка подключения на месте, правило для Anthropic
+        загружено — все три зелёные.</p></div></details>
+    <details data-t="kill"><summary>Почему Claude не работает, когда туннель выключен?</summary><div>
+      <p>Так и задумано: kill switch не выпускает запросы к Anthropic с вашего IP. Включите туннель или другой VPN
+        — через туннели запросы проходят.</p></div></details>
+  </div>
+
+  <div class="faq-group" data-group>
+    <h2>⌨️ Терминал</h2>
+    <details data-t="term"><summary>Терминал не идёт через прокси</summary><div>
+      <p>Откройте <b>новое</b> окно терминала: переменные прокси попадают только в новые окна zsh (блок в
+        <code>~/.zshenv</code>). Процессы не из zsh (bash, <code>sudo</code>) идут напрямую — но к Anthropic
+        всё равно только через прокси.</p></div></details>
+    <details data-t="term"><summary>Как не пускать рабочие домены через прокси?</summary><div>
+      <p>«Настройки» → «Напрямую, мимо прокси» → добавьте домен (например, <code>corp.example.com</code>):
+        он и все поддомены пойдут напрямую.</p></div></details>
+  </div>
+
+  <div class="faq-group" data-group>
+    <h2>🔒 Безопасность</h2>
+    <details data-t="sec"><summary>Lumen куда-то отправляет данные?</summary><div>
+      <p>Нет. Нет телеметрии, автообновлений и аналитики. Lumen обращается только к вашему прокси; проверка прокси —
+        запрос к <code>api.anthropic.com</code> через сам прокси.</p></div></details>
+    <details data-t="sec"><summary>Где хранится пароль от прокси?</summary><div>
+      <p>В <code>~/Library/Application Support/Lumen/settings.json</code> с правами только для вашего пользователя.</p></div></details>
+    <details data-t="sec"><summary>Зачем пароль администратора?</summary><div>
+      <p>Один раз — чтобы поставить ядро (sing-box) и kill switch: туннель и правила файрвола требуют прав root.
+        Дальше Lumen управляет ядром через один скрипт <code>local.lumen.ctl</code>, которому разрешён sudo без пароля.</p></div></details>
+    <details data-t="sec"><summary>Видит ли провайдер, что я хожу в Claude?</summary><div>
+      <p>Сами соединения идут через прокси. DNS-запросы к системному резолверу идут напрямую, поэтому провайдер может
+        видеть имена доменов.</p></div></details>
+  </div>
+
+  <div class="faq-group" data-group>
+    <h2>💻 Система</h2>
+    <details data-t="sys" id="gatekeeper"><summary>macOS не даёт открыть приложение</summary><div>
+      <p>Lumen не подписан сертификатом Apple. Правой кнопкой по Lumen в «Программах» → «Открыть» → «Открыть»,
+        или «Конфиденциальность и безопасность» → «Всё равно открыть», или в терминале:
+        <code>xattr -dr com.apple.quarantine /Applications/Lumen.app</code></p></div></details>
+    <details data-t="sys"><summary>Работает на Intel-маке?</summary><div>
+      <p>Пока нет: только Apple Silicon (arm64) и macOS 14 Sonoma или новее.</p></div></details>
+    <details data-t="sys"><summary>Как удалить Lumen?</summary><div>
+      <p>«Настройки» → «Удалить ядро», затем удалите Lumen из «Программ». Вручную:
+        <code>sudo /Applications/Lumen.app/Contents/Resources/core/uninstall.sh</code> и
+        <code>/Applications/Lumen.app/Contents/Resources/core/terminal-env.sh off</code></p></div></details>
+  </div>
+
+  <div class="faq-group" data-group>
+    <h2>⚠️ Ошибки</h2>
+    <details data-t="err proxy"><summary>Прокси отклонил логин или пароль</summary><div>
+      <span class="q-err">Прокси отклонил логин или пароль</span>
+      <p>Проверьте логин и пароль у продавца прокси. Если в пароле есть спецсимволы, вставьте строку в формате
+        <code>хост:порт:логин:пароль</code>.</p></div></details>
+    <details data-t="err proxy"><summary>Прокси требует логин и пароль</summary><div>
+      <span class="q-err">Прокси требует логин и пароль</span>
+      <p>Вы вставили только <code>хост:порт</code>, а прокси закрыт паролем. Добавьте логин и пароль.</p></div></details>
+    <details data-t="err proxy"><summary>Это не SOCKS5-прокси</summary><div>
+      <span class="q-err">Это не SOCKS5-прокси</span>
+      <p>По этому адресу и порту отвечает не SOCKS5 (часто это HTTP-прокси на соседнем порту). Уточните у продавца
+        порт SOCKS5.</p></div></details>
+    <details data-t="err proxy"><summary>Прокси не ответил / Прокси недоступен</summary><div>
+      <span class="q-err">Прокси не ответил за 8 с</span> <span class="q-err">Нет соединения с прокси</span>
+      <p>Прокси выключен, адрес или порт указаны неверно, или его блокирует сеть. Проверьте строку и попробуйте позже.</p></div></details>
+    <details data-t="err proxy"><summary>Прокси не соединил с Anthropic</summary><div>
+      <span class="q-err">Прокси не соединил с Anthropic: …</span>
+      <p>Сам прокси работает, но не пропускает к <code>api.anthropic.com</code> — например, запрещено его правилами
+        или он в стране, где Anthropic недоступен. Нужен другой прокси.</p></div></details>
+    <details data-t="err"><summary>Нет доступа к ядру без пароля</summary><div>
+      <span class="q-err">Нет доступа к ядру без пароля. Переустановите ядро в настройках.</span>
+      <p>«Настройки» → «Ядро» → «Переустановить». macOS спросит пароль администратора.</p></div></details>
+    <details data-t="err"><summary>Сбой туннеля</summary><div>
+      <span class="q-err">Интерфейс туннеля не поднят, sing-box перезапускается</span>
+      <p>Ядро перезапускается само за несколько секунд; в это время запросы к Anthropic никуда не уходят. Если не
+        проходит — отключите и подключите туннель. Журнал: <code>/Library/Application Support/Lumen/sing-box.log</code>.</p></div></details>
+  </div>
+
+  <div class="empty" id="empty">Ничего не нашлось. Попробуйте другие слова или
+    <a href="https://github.com/newerewer/lumen/issues/new">задайте вопрос на GitHub</a>.</div>
+</main>
+
+<footer>
+  <div class="wrap footer-grid">
+    <div><a class="brand" href="./"><img src="assets/logo.png" alt="">Lumen</a>
+      <p style="margin:10px 0 0;color:var(--dim)">Раздельный туннель для macOS с kill switch.</p></div>
+    <div><h4>Продукт</h4><ul>
+      <li><a data-download href="https://github.com/newerewer/lumen/releases/latest">Скачать</a></li>
+      <li><a href="https://github.com/newerewer/lumen/releases">Все версии</a></li>
+      <li><a href="./#features">Возможности</a></li></ul></div>
+    <div><h4>Помощь</h4><ul>
+      <li><a href="guide.html">Гайд</a></li>
+      <li><a href="faq.html">Вопросы</a></li>
+      <li><a href="https://github.com/newerewer/lumen/issues/new">Сообщить об ошибке</a></li></ul></div>
+    <div><h4>Код</h4><ul>
+      <li><a href="https://github.com/newerewer/lumen">GitHub</a></li>
+      <li><a href="https://github.com/newerewer/lumen/blob/main/LICENSE">Лицензия MIT</a></li>
+      <li><a href="https://github.com/SagerNet/sing-box">sing-box (GPL-3.0)</a></li></ul></div>
+  </div>
+  <div class="wrap footer-note">Неофициальный проект, не связан с Anthropic. Claude и Claude Code — товарные знаки их владельцев.</div>
+</footer>
+
+<script src="download.js"></script>
+<script>
+// Поиск и фильтр по темам. Без совпадений — подсказка написать на GitHub.
+(function () {
+  var q = document.getElementById("q"), chips = document.getElementById("chips"),
+      items = Array.prototype.slice.call(document.querySelectorAll("details[data-t]")),
+      groups = Array.prototype.slice.call(document.querySelectorAll("[data-group]")),
+      empty = document.getElementById("empty"), topic = "all";
+  function norm(s) { return s.toLowerCase().replace(/ё/g, "е"); }
+  function apply() {
+    var words = norm(q.value).split(/\s+/).filter(Boolean), shown = 0;
+    items.forEach(function (d) {
+      var text = norm(d.textContent),
+          okTopic = topic === "all" || d.getAttribute("data-t").split(" ").indexOf(topic) >= 0,
+          okText = words.every(function (w) { return text.indexOf(w) >= 0; });
+      d.style.display = okTopic && okText ? "" : "none";
+      if (okTopic && okText) shown++;
+      if (words.length && okTopic && okText) d.open = true;
+    });
+    groups.forEach(function (g) {
+      var any = Array.prototype.some.call(g.querySelectorAll("details"), function (d) { return d.style.display !== "none"; });
+      g.style.display = any ? "" : "none";
+    });
+    empty.style.display = shown ? "none" : "block";
+  }
+  q.addEventListener("input", apply);
+  chips.addEventListener("click", function (e) {
+    var b = e.target.closest(".chip"); if (!b) return;
+    chips.querySelectorAll(".chip").forEach(function (c) { c.classList.remove("on"); });
+    b.classList.add("on"); topic = b.getAttribute("data-t"); apply();
+  });
+  if (location.hash) { var t = document.querySelector(location.hash); if (t && t.tagName === "DETAILS") t.open = true; }
+})();
+</script>
+</body>
+</html>

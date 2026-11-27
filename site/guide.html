@@ -14,11 +14,12 @@
   <div class="wrap">
     <a class="brand" href="./"><img src="assets/logo.png" alt="">Lumen</a>
     <nav>
-      <a href="./#features" class="hide-sm">Возможности</a>
       <a href="./#how" class="hide-sm">Как работает</a>
       <a href="guide.html" class="active">Гайд</a>
-      <a href="https://github.com/newerewer/lumen">GitHub</a>
+      <a href="faq.html">Вопросы</a>
+      <a href="https://github.com/newerewer/lumen" class="hide-sm">GitHub</a>
     </nav>
+    <a class="btn-nav" data-download href="https://github.com/newerewer/lumen/releases/latest">Скачать</a>
   </div>
 </header>
 
@@ -167,6 +168,7 @@
 
     <div class="step" id="faq">
       <h2><span class="num">11</span>Вопросы</h2>
+      <p>Здесь самые частые. Все вопросы с поиском и разбором ошибок — на странице <a href="faq.html">«Вопросы»</a>.</p>
       <details><summary>🔌 Что будет, если прокси упадёт?</summary><div>Запросы к Anthropic и приложения из списка перестанут ходить — но не уйдут с вашего настоящего IP. Остальные программы продолжат работать напрямую.</div></details>
       <details><summary>🔐 Где хранится пароль от прокси?</summary><div>В <code>~/Library/Application Support/Lumen/settings.json</code> с правами только для вашего пользователя. Наружу он уходит только на сам прокси.</div></details>
       <details><summary>👀 Видит ли провайдер, что я хожу в Claude?</summary><div>Сами соединения идут через прокси. DNS-запросы к системному резолверу идут напрямую, поэтому провайдер может видеть имена доменов.</div></details>
@@ -182,11 +184,23 @@
 </div>
 
 <footer>
-  <div class="wrap">
-    <div>Lumen · <a href="https://github.com/newerewer/lumen/blob/main/LICENSE">MIT</a> ·
-      внутри — <a href="https://github.com/SagerNet/sing-box">sing-box</a> (GPL-3.0)</div>
-    <div>Lumen не связан с Anthropic. Claude — товарный знак его владельца.</div>
+  <div class="wrap footer-grid">
+    <div><a class="brand" href="./"><img src="assets/logo.png" alt="">Lumen</a>
+      <p style="margin:10px 0 0;color:var(--dim)">Раздельный туннель для macOS с kill switch.</p></div>
+    <div><h4>Продукт</h4><ul>
+      <li><a data-download href="https://github.com/newerewer/lumen/releases/latest">Скачать</a></li>
+      <li><a href="https://github.com/newerewer/lumen/releases">Все версии</a></li>
+      <li><a href="./#features">Возможности</a></li></ul></div>
+    <div><h4>Помощь</h4><ul>
+      <li><a href="guide.html">Гайд</a></li>
+      <li><a href="faq.html">Вопросы</a></li>
+      <li><a href="https://github.com/newerewer/lumen/issues/new">Сообщить об ошибке</a></li></ul></div>
+    <div><h4>Код</h4><ul>
+      <li><a href="https://github.com/newerewer/lumen">GitHub</a></li>
+      <li><a href="https://github.com/newerewer/lumen/blob/main/LICENSE">Лицензия MIT</a></li>
+      <li><a href="https://github.com/SagerNet/sing-box">sing-box (GPL-3.0)</a></li></ul></div>
   </div>
+  <div class="wrap footer-note">Неофициальный проект, не связан с Anthropic. Claude и Claude Code — товарные знаки их владельцев.</div>
 </footer>
 
 <script src="download.js"></script>

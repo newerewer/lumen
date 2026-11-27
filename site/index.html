@@ -17,16 +17,18 @@
   <div class="wrap">
     <a class="brand" href="./"><img src="assets/logo.png" alt="">Lumen</a>
     <nav>
-      <a href="#features" class="hide-sm">Возможности</a>
       <a href="#how" class="hide-sm">Как работает</a>
       <a href="guide.html">Гайд</a>
-      <a href="https://github.com/newerewer/lumen">GitHub</a>
+      <a href="faq.html">Вопросы</a>
+      <a href="https://github.com/newerewer/lumen" class="hide-sm">GitHub</a>
     </nav>
+    <a class="btn-nav" data-download href="https://github.com/newerewer/lumen/releases/latest">Скачать</a>
   </div>
 </header>
 
 <main>
   <div class="wrap hero">
+    <div class="eyebrow"><span>Бесплатно</span><span>Открытый код</span><span>Без регистрации</span><span>Без телеметрии</span></div>
     <img class="logo" src="assets/logo.png" alt="Lumen">
     <h1>Claude, VS Code и терминал — <span class="grad">через ваш прокси</span>. Остальное — напрямую.</h1>
     <p class="lead">И ни одного запроса к Anthropic с вашего настоящего IP — даже если прокси упал.
@@ -37,40 +39,26 @@
       </a>
       <a class="btn btn-secondary" href="guide.html">Гайд по установке →</a>
     </div>
-    <div class="meta">macOS 14+ · Apple Silicon · бесплатно, открытый код (MIT)</div>
+    <div class="meta">macOS 14+ · Apple Silicon · MIT</div>
     <div class="shot"><img src="assets/overview.png" alt="Главный экран Lumen: туннель подключён"></div>
   </div>
 
-  <section id="why">
+  <section id="start">
     <div class="wrap">
-      <div class="kicker">Зачем это</div>
-      <h2 class="section-title">VPN на весь компьютер — это лишнее</h2>
-      <p class="section-lead">Обычный VPN гонит через себя всё подряд: медленнее, дороже по трафику, а банки и местные
-        сервисы начинают ругаться на чужую страну. Lumen пропускает через прокси только то, что нужно, — на уровне
-        системы, без переменных окружения и ручных настроек в каждой программе.</p>
-    </div>
-  </section>
-
-  <section id="features">
-    <div class="wrap">
-      <div class="kicker">Возможности</div>
-      <h2 class="section-title">Всё, что нужно — и ничего лишнего</h2>
-      <p class="section-lead">Выбранные приложения и любые запросы к Anthropic — через прокси. Остальное работает как
-        будто Lumen нет.</p>
-      <div class="grid">
-        <div class="card"><div class="ico">🎯</div><h3>Только нужное через прокси</h3>
-          <p>VS Code целиком, Claude Code для VS Code, Claude Desktop с режимом Code, Claude Code CLI и терминал. Плюс любые ваши программы.</p></div>
-        <div class="card"><div class="ico">🛡</div><h3>Kill switch в два слоя</h3>
-          <p>Прокси упал — соединение обрывается, а не уходит напрямую. Файрвол macOS не выпускает запросы к Anthropic с вашего IP, даже когда туннель выключен.</p></div>
-        <div class="card"><div class="ico">⚡</div><h3>Одна кнопка</h3>
-          <p>Lumen сам проверит прокси, поставит ядро и kill switch, поднимет туннель и включит автозапуск. Пароль администратора — один раз.</p></div>
-        <div class="card"><div class="ico">🏢</div><h3>Рабочий VPN не трогается</h3>
-          <p>Серверы IPSec, IKEv2 и L2TP из системных настроек сами исключаются из туннеля. Чужие VPN-клиенты Lumen не отключает.</p></div>
-        <div class="card"><div class="ico">🔒</div><h3>Ничего лишнего наружу</h3>
-          <p>Без телеметрии, автообновлений и аналитики. Lumen обращается только к вашему прокси.</p></div>
-        <div class="card"><div class="ico">🌗</div><h3>Удобно каждый день</h3>
-          <p>Большая кнопка питания, иконка в строке меню, светлая и тёмная тема. После перезагрузки туннель поднимается сам.</p></div>
+      <div class="kicker">Четыре шага</div>
+      <h2 class="section-title">От скачивания до подключения — пара минут</h2>
+      <p class="section-lead">Понадобится только SOCKS5-прокси. Всё остальное Lumen сделает сам.</p>
+      <div class="steps">
+        <div class="card"><span class="time">10 секунд</span><h3>Скачайте DMG</h3>
+          <p>И перетащите Lumen в «Программы».</p></div>
+        <div class="card"><span class="time">15 секунд</span><h3>Разрешите запуск</h3>
+          <p>Один раз: приложение не подписано Apple. <a href="guide.html#gatekeeper">Как это сделать</a></p></div>
+        <div class="card"><span class="time">30 секунд</span><h3>Вставьте прокси</h3>
+          <p>Строкой целиком, в любом из обычных форматов, и выберите приложения.</p></div>
+        <div class="card"><span class="time">1 минута</span><h3>Подключено</h3>
+          <p>Lumen поставит ядро и kill switch и поднимет туннель. Пароль Mac — один раз.</p></div>
       </div>
+      <p style="margin-top:22px"><a class="btn btn-secondary" href="guide.html">Пошаговый гайд со скриншотами →</a></p>
     </div>
   </section>
 
@@ -78,12 +66,69 @@
     <div class="wrap">
       <div class="kicker">Как это работает</div>
       <h2 class="section-title">Туннель решает, куда идёт каждое соединение</h2>
-      <p class="section-lead">Lumen поднимает системный туннель на базе sing-box и раскладывает трафик по правилам:
-        по приложению, домену и IP. А отдельный файрвол-сторож следит, чтобы к Anthropic нельзя было выйти напрямую.</p>
+      <p class="section-lead">Lumen поднимает системный туннель на базе sing-box и раскладывает трафик по приложению,
+        домену и IP. А отдельный сторож в файрволе macOS не даёт выйти к Anthropic напрямую.</p>
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="assets/how-it-works-light.png">
         <img class="diagram" src="assets/how-it-works-dark.png" alt="Схема работы Lumen">
       </picture>
+      <div class="split">
+        <div class="card"><h3><span class="dot" style="background:var(--accent)"></span>Через прокси</h3>
+          <ul><li>VS Code, Claude Code для VS Code</li><li>Claude Desktop, включая режим Code</li>
+            <li>Claude Code CLI и всё, что запущено из терминала</li><li>Любые запросы к Anthropic из любой программы</li></ul></div>
+        <div class="card"><h3><span class="dot" style="background:var(--faint)"></span>Напрямую</h3>
+          <ul><li>Браузер, банки, госуслуги, маркетплейсы</li><li>Мессенджеры, музыка, видео, игры</li>
+            <li>Рабочий VPN (IPSec, IKEv2, L2TP) и локальная сеть</li><li>Всё, что вы сами добавили в исключения</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="kicker">Возможности</div>
+      <h2 class="section-title">Всё, что нужно — и ничего лишнего</h2>
+      <p class="section-lead">Выбранные приложения и любые запросы к Anthropic — через прокси. Остальное работает так,
+        будто Lumen нет.</p>
+      <div class="grid">
+        <div class="card"><div class="ico">🎯</div><h3>Только нужное через прокси</h3>
+          <p>Приложения по выбору плюс любые ваши программы. Остальной трафик идёт напрямую.</p>
+          <span class="status"><i></i>4 приложения · через прокси</span></div>
+        <div class="card"><div class="ico">🛡</div><h3>Kill switch в два слоя</h3>
+          <p>Прокси упал — соединение обрывается, а не уходит напрямую. Файрвол macOS не выпускает запросы к Anthropic с вашего IP.</p>
+          <span class="status"><i></i>Kill switch · активен</span></div>
+        <div class="card"><div class="ico">⚡</div><h3>Одна кнопка</h3>
+          <p>Большая кнопка питания на главном экране и иконка в строке меню. После перезагрузки туннель поднимается сам.</p>
+          <span class="status"><i></i>Подключено · 00:42</span></div>
+        <div class="card"><div class="ico">🏢</div><h3>Рабочий VPN не трогается</h3>
+          <p>Серверы IPSec, IKEv2 и L2TP сами исключаются из туннеля. Чужие VPN-клиенты Lumen не отключает.</p>
+          <span class="status warn"><i></i>Мешает другой VPN · подсказка</span></div>
+        <div class="card"><div class="ico">🔍</div><h3>Проверка прокси</h3>
+          <p>Lumen сам проверяет, что прокси отвечает и пропускает к Anthropic, — и понятно объясняет, если нет.</p>
+          <span class="status"><i></i>203.0.113.10:1080 · 74 мс</span></div>
+        <div class="card"><div class="ico">🌗</div><h3>Удобно каждый день</h3>
+          <p>Светлая и тёмная тема, раскладка в две колонки на весь экран, мастер первого запуска.</p>
+          <span class="status off"><i></i>Тема · системная</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="vs">
+    <div class="wrap">
+      <div class="kicker">Почему не обычный VPN</div>
+      <h2 class="section-title">Через прокси — только то, что нужно</h2>
+      <p class="section-lead">Обычный VPN гонит через себя весь компьютер. Lumen — только Claude, ваши инструменты разработки и Anthropic.</p>
+      <div class="compare">
+        <div class="card bad"><div class="tag">Обычный VPN</div><h3>Всё через одну трубу</h3>
+          <ul><li>Весь трафик через чужую страну — медленнее и дороже</li>
+            <li>Банки и местные сервисы ругаются на зарубежный IP</li>
+            <li>Отключился VPN — запросы молча идут напрямую</li>
+            <li>Рабочий VPN конфликтует или отваливается</li></ul></div>
+        <div class="card good"><div class="tag">Lumen</div><h3>Каждому соединению — свой путь</h3>
+          <ul><li>Через прокси — только Claude, VS Code, терминал и Anthropic</li>
+            <li>Банки, мессенджеры и всё остальное — напрямую, как обычно</li>
+            <li>Kill switch: к Anthropic с вашего IP не уйдёт ни один запрос</li>
+            <li>Рабочий VPN сам исключается из туннеля</li></ul></div>
+      </div>
     </div>
   </section>
 
@@ -99,14 +144,31 @@
     </div>
   </section>
 
+  <section id="trust">
+    <div class="wrap">
+      <div class="kicker">Можно проверить</div>
+      <h2 class="section-title">Не верьте на слово — проверьте</h2>
+      <div class="trust">
+        <a class="card" href="https://github.com/newerewer/lumen"><div class="ico">📖</div><h3>Открытый код</h3>
+          <p>Весь код приложения и ядра — на GitHub.</p><div class="more">Исходники →</div></a>
+        <a class="card" href="https://github.com/newerewer/lumen/blob/main/app/Sources/Lumen/ProxyProbe.swift"><div class="ico">📡</div><h3>Без телеметрии</h3>
+          <p>Единственный сетевой код — проверка вашего прокси.</p><div class="more">Посмотреть код →</div></a>
+        <a class="card" href="https://github.com/newerewer/lumen/releases/latest"><div class="ico">🔐</div><h3>Контрольная сумма</h3>
+          <p>Рядом с каждым DMG — <code>.sha256</code>, сборка в GitHub Actions.</p><div class="more">Релизы →</div></a>
+        <a class="card" href="https://github.com/newerewer/lumen/blob/main/LICENSE"><div class="ico">⚖️</div><h3>MIT</h3>
+          <p>Бесплатно для любых целей, без регистрации.</p><div class="more">Лицензия →</div></a>
+      </div>
+    </div>
+  </section>
+
   <section>
     <div class="wrap">
       <div class="cta">
         <h2>Попробуйте Lumen</h2>
         <p>Бесплатно и с открытым кодом. Понадобится только SOCKS5-прокси.</p>
-        <div class="actions" style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap">
+        <div style="display:flex;gap:14px;justify-content:center;flex-wrap:wrap">
           <a class="btn btn-primary" data-download href="https://github.com/newerewer/lumen/releases/latest"> Скачать для Mac</a>
-          <a class="btn btn-secondary" href="guide.html">Читать гайд</a>
+          <a class="btn btn-secondary" href="faq.html">Частые вопросы</a>
         </div>
       </div>
     </div>
@@ -114,11 +176,23 @@
 </main>
 
 <footer>
-  <div class="wrap">
-    <div>Lumen · <a href="https://github.com/newerewer/lumen/blob/main/LICENSE">MIT</a> ·
-      внутри — <a href="https://github.com/SagerNet/sing-box">sing-box</a> (GPL-3.0)</div>
-    <div>Lumen не связан с Anthropic. Claude — товарный знак его владельца.</div>
+  <div class="wrap footer-grid">
+    <div><a class="brand" href="./"><img src="assets/logo.png" alt="">Lumen</a>
+      <p style="margin:10px 0 0;color:var(--dim)">Раздельный туннель для macOS с kill switch.</p></div>
+    <div><h4>Продукт</h4><ul>
+      <li><a data-download href="https://github.com/newerewer/lumen/releases/latest">Скачать</a></li>
+      <li><a href="https://github.com/newerewer/lumen/releases">Все версии</a></li>
+      <li><a href="#features">Возможности</a></li></ul></div>
+    <div><h4>Помощь</h4><ul>
+      <li><a href="guide.html">Гайд</a></li>
+      <li><a href="faq.html">Вопросы</a></li>
+      <li><a href="https://github.com/newerewer/lumen/issues/new">Сообщить об ошибке</a></li></ul></div>
+    <div><h4>Код</h4><ul>
+      <li><a href="https://github.com/newerewer/lumen">GitHub</a></li>
+      <li><a href="https://github.com/newerewer/lumen/blob/main/LICENSE">Лицензия MIT</a></li>
+      <li><a href="https://github.com/SagerNet/sing-box">sing-box (GPL-3.0)</a></li></ul></div>
   </div>
+  <div class="wrap footer-note">Неофициальный проект, не связан с Anthropic. Claude и Claude Code — товарные знаки их владельцев.</div>
 </footer>
 
 <script src="download.js"></script>
