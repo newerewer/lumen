@@ -355,3 +355,29 @@ footer .wrap.footer-note { display: block; }
 .crumbs span { color: var(--silver); }
 .article h1 .grad, .faq-page h1 .grad { background: linear-gradient(90deg, var(--indigo), var(--accent), var(--cyan));
   -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+/* ── Шапка: меню слева, справа поиск, GitHub и «Скачать» ─────────── */
+.nav .wrap { gap: 14px; }
+.nav nav { margin-left: 22px; margin-right: 0; gap: 24px; }
+.search-box { position: relative; margin-left: auto; display: flex; align-items: center; width: 240px; height: 38px;
+  padding: 0 10px 0 34px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--hairline);
+  transition: border-color .2s ease, box-shadow .2s ease, width .2s ease; }
+.search-box:focus-within { width: 300px; border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.search-box .sb-ico { position: absolute; left: 12px; color: var(--faint); }
+.search-box input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; color: var(--fg);
+  font: 14px/1 -apple-system, BlinkMacSystemFont, sans-serif; }
+.search-box input::-webkit-search-cancel-button { display: none; }
+.search-box input::placeholder { color: var(--faint); }
+.search-box kbd { font-size: 11px; padding: 2px 6px; color: var(--faint); background: var(--surface); }
+.search-results { position: absolute; top: calc(100% + 8px); right: 0; width: 420px; max-height: 70vh; overflow-y: auto;
+  padding: 6px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border);
+  box-shadow: var(--shadow); z-index: 20; }
+.sr-item { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; color: var(--silver); }
+.sr-item:hover, .sr-item.on { background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); text-decoration: none; }
+.sr-sec { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-bright); }
+.sr-title { color: var(--fg); font-weight: 600; font-size: 14.5px; }
+.sr-snip { color: var(--dim); font-size: 13px; line-height: 1.45; }
+.sr-empty { padding: 14px; color: var(--dim); font-size: 14px; }
+@media (max-width: 900px) { .search-box { width: 180px; } .search-box:focus-within { width: 220px; } .search-box kbd { display: none; } }
+@media (max-width: 620px) { .search-box { display: none; } .nav nav { margin-left: 8px; } }

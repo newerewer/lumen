@@ -18,6 +18,12 @@
       <a href="guide.html">Гайд</a>
       <a href="faq.html" class="active">Вопросы</a>
     </nav>
+    <div class="search-box" role="search">
+      <svg class="sb-ico" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M10.68 11.74a6 6 0 1 1 1.06-1.06l3.04 3.04a.75.75 0 1 1-1.06 1.06l-3.04-3.04ZM11.5 7a4.5 4.5 0 1 0-9 0 4.5 4.5 0 0 0 9 0Z"/></svg>
+      <input type="search" placeholder="Поиск по сайту" aria-label="Поиск по сайту" autocomplete="off">
+      <kbd>⌘K</kbd>
+      <div class="search-results" hidden></div>
+    </div>
     <a class="gh-round" href="https://github.com/newerewer/lumen" aria-label="Lumen на GitHub" title="Lumen на GitHub">
       <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
     </a>
@@ -52,23 +58,23 @@
       <p>Lumen работает через собственный туннельный интерфейс, поэтому одновременно с другим «полным» VPN
         (Happ и похожими клиентами) туннель не поднимется. Выключите другой VPN и нажмите кнопку питания ещё раз.
         Lumen сам чужие VPN не отключает, а kill switch работает и вместе с ними.</p></div></details>
-    <details data-t="connect"><summary>Подключился, но Claude не отвечает</summary><div>
+    <details data-t="connect" id="q1"><summary>Подключился, но Claude не отвечает</summary><div>
       <ol><li>Откройте «Прокси» → «Проверить». Если проверка не проходит — дело в прокси (см. «Ошибки» ниже).</li>
         <li>Если проверка проходит, а Claude Desktop или VS Code не работают — перезапустите их: уже открытые
           соединения могли остаться от старого маршрута.</li>
         <li>Терминал: откройте новое окно (см. «Терминал»).</li></ol></div></details>
-    <details data-t="connect"><summary>Нужно ли включать туннель после перезагрузки?</summary><div>
+    <details data-t="connect" id="q2"><summary>Нужно ли включать туннель после перезагрузки?</summary><div>
       <p>Нет. Lumen запускается при входе в систему и сам поднимает туннель, если он был включён.
         Отключить автозапуск можно в «Настройках».</p></div></details>
-    <details data-t="connect"><summary>Можно ли пустить через прокси другую программу?</summary><div>
+    <details data-t="connect" id="q3"><summary>Можно ли пустить через прокси другую программу?</summary><div>
       <p>Да: «Приложения» → «Другие программы» → «Добавить…» и выберите <code>.app</code> или исполняемый файл.</p></div></details>
   </div>
 
   <div class="faq-group" data-group>
     <h2>🌐 Прокси</h2>
-    <details data-t="proxy"><summary>Какой прокси подходит?</summary><div>
+    <details data-t="proxy" id="q4"><summary>Какой прокси подходит?</summary><div>
       <p>Любой <b>SOCKS5</b> в нужной вам стране — с логином и паролем или без. HTTP-прокси пока не поддерживается.</p></div></details>
-    <details data-t="proxy"><summary>В каком формате вставлять строку прокси?</summary><div>
+    <details data-t="proxy" id="q5"><summary>В каком формате вставлять строку прокси?</summary><div>
       <div class="table"><table>
         <tr><th>Формат</th><th>Пример</th></tr>
         <tr><td><code>socks5://логин:пароль@хост:порт</code></td><td><code>socks5://user:pass@203.0.113.10:1080</code></td></tr>
@@ -76,50 +82,50 @@
         <tr><td><code>хост:порт:логин:пароль</code></td><td><code>203.0.113.10:1080:user:pass</code></td></tr>
         <tr><td><code>хост:порт</code></td><td><code>203.0.113.10:1080</code></td></tr>
       </table></div></div></details>
-    <details data-t="proxy"><summary>Что будет, если прокси упадёт?</summary><div>
+    <details data-t="proxy" id="q6"><summary>Что будет, если прокси упадёт?</summary><div>
       <p>Запросы к Anthropic и приложения из списка перестанут ходить — но не уйдут с вашего настоящего IP.
         Остальные программы продолжат работать напрямую.</p></div></details>
-    <details data-t="proxy"><summary>Как сменить прокси?</summary><div>
+    <details data-t="proxy" id="q7"><summary>Как сменить прокси?</summary><div>
       <p>«Прокси» → вставьте новую строку в «Быструю вставку» → «Разобрать» → «Сохранить». Туннель подхватит
         новый прокси сам.</p></div></details>
   </div>
 
   <div class="faq-group" data-group>
     <h2>🛡 Kill switch</h2>
-    <details data-t="kill"><summary>Как работает kill switch?</summary><div>
+    <details data-t="kill" id="q8"><summary>Как работает kill switch?</summary><div>
       <p>Два слоя. В туннеле у трафика Anthropic нет прямого пути: прокси недоступен — соединение обрывается.
         А файрвол macOS (pf) запрещает прямой выход на IP-адреса Anthropic через Wi-Fi и Ethernet всегда — даже
         когда туннель выключен или упал.</p></div></details>
-    <details data-t="kill"><summary>Как проверить, что kill switch включён?</summary><div>
+    <details data-t="kill" id="q9"><summary>Как проверить, что kill switch включён?</summary><div>
       <p>Раздел «Kill switch» в приложении: файрвол включён, точка подключения на месте, правило для Anthropic
         загружено — все три зелёные.</p></div></details>
-    <details data-t="kill"><summary>Почему Claude не работает, когда туннель выключен?</summary><div>
+    <details data-t="kill" id="q10"><summary>Почему Claude не работает, когда туннель выключен?</summary><div>
       <p>Так и задумано: kill switch не выпускает запросы к Anthropic с вашего IP. Включите туннель или другой VPN
         — через туннели запросы проходят.</p></div></details>
   </div>
 
   <div class="faq-group" data-group>
     <h2>⌨️ Терминал</h2>
-    <details data-t="term"><summary>Терминал не идёт через прокси</summary><div>
+    <details data-t="term" id="q11"><summary>Терминал не идёт через прокси</summary><div>
       <p>Откройте <b>новое</b> окно терминала: переменные прокси попадают только в новые окна zsh (блок в
         <code>~/.zshenv</code>). Процессы не из zsh (bash, <code>sudo</code>) идут напрямую — но к Anthropic
         всё равно только через прокси.</p></div></details>
-    <details data-t="term"><summary>Как не пускать рабочие домены через прокси?</summary><div>
+    <details data-t="term" id="q12"><summary>Как не пускать рабочие домены через прокси?</summary><div>
       <p>«Настройки» → «Напрямую, мимо прокси» → добавьте домен (например, <code>corp.example.com</code>):
         он и все поддомены пойдут напрямую.</p></div></details>
   </div>
 
   <div class="faq-group" data-group>
     <h2>🔒 Безопасность</h2>
-    <details data-t="sec"><summary>Lumen куда-то отправляет данные?</summary><div>
+    <details data-t="sec" id="q13"><summary>Lumen куда-то отправляет данные?</summary><div>
       <p>Нет. Нет телеметрии, автообновлений и аналитики. Lumen обращается только к вашему прокси; проверка прокси —
         запрос к <code>api.anthropic.com</code> через сам прокси.</p></div></details>
-    <details data-t="sec"><summary>Где хранится пароль от прокси?</summary><div>
+    <details data-t="sec" id="q14"><summary>Где хранится пароль от прокси?</summary><div>
       <p>В <code>~/Library/Application Support/Lumen/settings.json</code> с правами только для вашего пользователя.</p></div></details>
-    <details data-t="sec"><summary>Зачем пароль администратора?</summary><div>
+    <details data-t="sec" id="q15"><summary>Зачем пароль администратора?</summary><div>
       <p>Один раз — чтобы поставить ядро (sing-box) и kill switch: туннель и правила файрвола требуют прав root.
         Дальше Lumen управляет ядром через один скрипт <code>local.lumen.ctl</code>, которому разрешён sudo без пароля.</p></div></details>
-    <details data-t="sec"><summary>Видит ли провайдер, что я хожу в Claude?</summary><div>
+    <details data-t="sec" id="q16"><summary>Видит ли провайдер, что я хожу в Claude?</summary><div>
       <p>Сами соединения идут через прокси. DNS-запросы к системному резолверу идут напрямую, поэтому провайдер может
         видеть имена доменов.</p></div></details>
   </div>
@@ -130,9 +136,9 @@
       <p>Lumen не подписан сертификатом Apple. Правой кнопкой по Lumen в «Программах» → «Открыть» → «Открыть»,
         или «Конфиденциальность и безопасность» → «Всё равно открыть», или в терминале:
         <code>xattr -dr com.apple.quarantine /Applications/Lumen.app</code></p></div></details>
-    <details data-t="sys"><summary>Работает на Intel-маке?</summary><div>
+    <details data-t="sys" id="q17"><summary>Работает на Intel-маке?</summary><div>
       <p>Пока нет: только Apple Silicon (arm64) и macOS 14 Sonoma или новее.</p></div></details>
-    <details data-t="sys"><summary>Как удалить Lumen?</summary><div>
+    <details data-t="sys" id="q18"><summary>Как удалить Lumen?</summary><div>
       <p>«Настройки» → «Удалить ядро», затем удалите Lumen из «Программ». Вручную:
         <code>sudo /Applications/Lumen.app/Contents/Resources/core/uninstall.sh</code> и
         <code>/Applications/Lumen.app/Contents/Resources/core/terminal-env.sh off</code></p></div></details>
@@ -140,28 +146,28 @@
 
   <div class="faq-group" data-group id="errors">
     <h2>⚠️ Ошибки</h2>
-    <details data-t="err proxy"><summary>Прокси отклонил логин или пароль</summary><div>
+    <details data-t="err proxy" id="q19"><summary>Прокси отклонил логин или пароль</summary><div>
       <span class="q-err">Прокси отклонил логин или пароль</span>
       <p>Проверьте логин и пароль у продавца прокси. Если в пароле есть спецсимволы, вставьте строку в формате
         <code>хост:порт:логин:пароль</code>.</p></div></details>
-    <details data-t="err proxy"><summary>Прокси требует логин и пароль</summary><div>
+    <details data-t="err proxy" id="q20"><summary>Прокси требует логин и пароль</summary><div>
       <span class="q-err">Прокси требует логин и пароль</span>
       <p>Вы вставили только <code>хост:порт</code>, а прокси закрыт паролем. Добавьте логин и пароль.</p></div></details>
-    <details data-t="err proxy"><summary>Это не SOCKS5-прокси</summary><div>
+    <details data-t="err proxy" id="q21"><summary>Это не SOCKS5-прокси</summary><div>
       <span class="q-err">Это не SOCKS5-прокси</span>
       <p>По этому адресу и порту отвечает не SOCKS5 (часто это HTTP-прокси на соседнем порту). Уточните у продавца
         порт SOCKS5.</p></div></details>
-    <details data-t="err proxy"><summary>Прокси не ответил / Прокси недоступен</summary><div>
+    <details data-t="err proxy" id="q22"><summary>Прокси не ответил / Прокси недоступен</summary><div>
       <span class="q-err">Прокси не ответил за 8 с</span> <span class="q-err">Нет соединения с прокси</span>
       <p>Прокси выключен, адрес или порт указаны неверно, или его блокирует сеть. Проверьте строку и попробуйте позже.</p></div></details>
-    <details data-t="err proxy"><summary>Прокси не соединил с Anthropic</summary><div>
+    <details data-t="err proxy" id="q23"><summary>Прокси не соединил с Anthropic</summary><div>
       <span class="q-err">Прокси не соединил с Anthropic: …</span>
       <p>Сам прокси работает, но не пропускает к <code>api.anthropic.com</code> — например, запрещено его правилами
         или он в стране, где Anthropic недоступен. Нужен другой прокси.</p></div></details>
-    <details data-t="err"><summary>Нет доступа к ядру без пароля</summary><div>
+    <details data-t="err" id="q24"><summary>Нет доступа к ядру без пароля</summary><div>
       <span class="q-err">Нет доступа к ядру без пароля. Переустановите ядро в настройках.</span>
       <p>«Настройки» → «Ядро» → «Переустановить». macOS спросит пароль администратора.</p></div></details>
-    <details data-t="err"><summary>Сбой туннеля</summary><div>
+    <details data-t="err" id="q25"><summary>Сбой туннеля</summary><div>
       <span class="q-err">Интерфейс туннеля не поднят, sing-box перезапускается</span>
       <p>Ядро перезапускается само за несколько секунд; в это время запросы к Anthropic никуда не уходят. Если не
         проходит — отключите и подключите туннель. Журнал: <code>/Library/Application Support/Lumen/sing-box.log</code>.</p></div></details>
@@ -216,6 +222,7 @@
 </footer>
 
 <script src="download.js"></script>
+<script src="search.js"></script>
 <script>
 // Поиск и фильтр по темам. Без совпадений — подсказка написать на GitHub.
 (function () {
