@@ -89,6 +89,14 @@ struct OverviewPage: View {
                     InfoRow(icon: "location", title: "Выход", value: exitValue(e), tone: store.status?.trust?.tone ?? .ok) { store.page = .ip }
                     RowDivider()
                 }
+                if state == .on || store.ping != nil || store.pinging {
+                    InfoRow(icon: "speedometer", title: "Пинг", value: pingValue,
+                            tone: store.pinging ? .idle : (store.ping?.tone ?? .idle)) {
+                        Task { await store.measurePing() }
+                    }
+                    .help("Нажмите, чтобы измерить заново: до прокси и до Claude через прокси, медиана из трёх замеров")
+                    RowDivider()
+                }
                 InfoRow(icon: "shield.lefthalf.filled", title: "Kill switch",
                         value: store.killSwitchOn ? "Активен"
                             : !store.coreInstalled ? "Не установлен"
@@ -160,6 +168,16 @@ struct OverviewPage: View {
         var v = store.saved.proxy.type.title + " · " + store.saved.proxy.server + ":" + String(store.saved.proxy.port)
         if let ms = store.lastProbe?.millis { v += "  ·  \(ms) мс" }
         return v
+    }
+
+    private var pingValue: String {
+        if store.pinging { return "Измеряю…" }
+        guard let p = store.ping else { return "Нажмите, чтобы измерить" }
+        if let e = p.error, p.claudeMs == nil { return e }
+        var parts: [String] = []
+        if let t = p.proxyMs { parts.append("до прокси \(t) мс") }
+        if let c = p.claudeMs { parts.append("до Claude \(c) мс") }
+        return parts.joined(separator: " · ")
     }
 
     private func exitValue(_ e: ExitInfo) -> String {
@@ -627,6 +645,29 @@ struct SettingsPage: View {
 
             AboutCard()
 
+            Card {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Запуск").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.fg)
+                    Toggle(isOn: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) })) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Запускать Lumen при входе в систему").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
+                            Text("Lumen будет в строке меню сразу после включения Mac")
+                                .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .toggleStyle(BrandToggleStyle())
+                    CardDivider()
+                    Toggle(isOn: Binding(get: { store.autoConnect }, set: { store.setAutoConnect($0) })) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Включать туннель при запуске Lumen").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
+                            Text("Без пароля. Если включён другой VPN — подождёт, пока его выключат. Выключили туннель кнопкой — до следующего запуска Lumen он сам не включится")
+                                .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .toggleStyle(BrandToggleStyle())
+                }
+            }
+
             Columns {
             FormSection(title: "Оформление") {
                 FormRow(label: "Тема") {
@@ -658,15 +699,6 @@ struct SettingsPage: View {
             } right: {
             Card {
                 VStack(alignment: .leading, spacing: 14) {
-                    Toggle(isOn: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) })) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Запускать при входе в систему").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
-                            Text("Если туннель был включён, он поднимется сам, без пароля")
-                                .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .toggleStyle(BrandToggleStyle())
-                    CardDivider()
                     Toggle(isOn: Binding(get: { store.draft.exit_check != false },
                                          set: { store.draft.exit_check = $0 ? nil : false })) {
                         VStack(alignment: .leading, spacing: 3) {

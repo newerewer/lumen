@@ -261,9 +261,13 @@ struct WindowShot: NSViewRepresentable {
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-ip-light.png"))
             NSApp.appearance = NSAppearance(named: .darkAqua)
+            store.ping = PingResult(proxyMs: 38, claudeMs: 184, error: nil, at: Date())
             store.page = .overview
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-overview-trust.png"))
+            store.page = .settings
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-settings-autostart.png"))
             store.saved = s; store.draft = s
             NSApp.appearance = NSAppearance(named: .aqua)
             NSApp.appearance = NSAppearance(named: .aqua)

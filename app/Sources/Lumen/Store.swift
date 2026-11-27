@@ -73,14 +73,21 @@ final class Store {
     var coreUpToDate = true
     var singboxVersion: String?
 
-    /// Пользователь хочет, чтобы туннель был включён: поднимаем его при запуске приложения.
-    var autoConnect: Bool {
-        get { UserDefaults.standard.bool(forKey: "autoConnect") }
-        set { UserDefaults.standard.set(newValue, forKey: "autoConnect") }
+    /// «Включать туннель при запуске Lumen» (по умолчанию — да). Новый ключ: старый «autoConnect»
+    /// выключался кнопкой «Отключить» и значил другое.
+    var autoConnect: Bool = UserDefaults.standard.object(forKey: "autoConnectOnLaunch") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoConnect, forKey: "autoConnectOnLaunch") }
     }
 
+    /// Последний замер пинга.
+    var ping: PingResult?
+    var pinging = false
+
     @ObservationIgnored private var pollTask: Task<Void, Never>?
-    @ObservationIgnored private var didAutoConnect = false
+    /// Пользователь выключил туннель кнопкой — до следующего запуска Lumen сами не включаем.
+    @ObservationIgnored private var userStopped = false
+    @ObservationIgnored private var lastAutoAttempt: Date?
+    @ObservationIgnored private var autoProblemLogged = false
     @ObservationIgnored private var pollTick = 0
 
     init() {
@@ -126,11 +133,12 @@ final class Store {
         guard pollTask == nil else { return }
         noteVersionChange()
         refreshCoreFreshness()
+        applyLoginItemDefault()
         Task { singboxVersion = await Updater.bundledSingBoxVersion() }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
-                await self?.autoConnectOnce()
+                await self?.autoConnectTick()
                 await self?.pollEvents()
                 try? await Task.sleep(for: .seconds(3))
             }
@@ -153,17 +161,61 @@ final class Store {
         }
     }
 
-    /// После входа в систему (или перезапуска приложения) поднимаем туннель, если он был включён.
-    /// Без запросов пароля: если ядро требует переустановки, просто показываем кнопку.
-    private func autoConnectOnce() async {
-        guard !didAutoConnect else { return }
-        didAutoConnect = true
-        guard autoConnect, hasSettings, Core.isUpToDate, let s = status,
-              !s.tun_up, s.other_vpn_if.isEmpty, busy == nil else { return }
-        perform("connect") {
-            try await Core.ctl("start")
-            return nil
+    /// Автовключение туннеля: при запуске Lumen и дальше, пока он не поднимется (раз в 30 с), —
+    /// например, когда выключат другой VPN. Без запросов пароля: устаревшее ядро ждёт обновления.
+    /// О помехах пишем в журнал по одному разу.
+    private func autoConnectTick() async {
+        guard autoConnect, !userStopped, !snapshotMode, hasSettings, coreInstalled, busy == nil,
+              let s = status else { return }
+        if s.tun_up { autoProblemLogged = false; return }
+        func problem(_ msg: String) {
+            if !autoProblemLogged { log("warn", "autoconnect_wait", msg); autoProblemLogged = true }
         }
+        guard coreUpToDate else { problem("Туннель не включён автоматически: ядро устарело — обновите его в «Настройках»"); return }
+        guard s.other_vpn_if.isEmpty else {
+            problem("Туннель включится сам, когда выключат другой VPN (интерфейс \(s.other_vpn_if))")
+            return
+        }
+        if let last = lastAutoAttempt, Date().timeIntervalSince(last) < 30 { return }
+        lastAutoAttempt = Date()
+        busy = "connect"
+        do {
+            try await Core.ctl("start")
+            autoProblemLogged = false
+        } catch {
+            problem("Туннель не включился автоматически: \(error.localizedDescription)")
+        }
+        busy = nil
+        await refresh()
+        await refreshEvents()
+        if status?.tun_up == true { await measurePing() }
+    }
+
+    func setAutoConnect(_ on: Bool) {
+        autoConnect = on
+        if on { userStopped = false; lastAutoAttempt = nil }
+    }
+
+    /// Lumen в «Программах» при первом запуске сам встаёт в автозапуск (по умолчанию — да).
+    private func applyLoginItemDefault() {
+        guard !snapshotMode, UserDefaults.standard.object(forKey: "loginItemDefaultApplied") == nil else { return }
+        let parent = Bundle.main.bundleURL.deletingLastPathComponent().path
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard parent == "/Applications" || parent == home + "/Applications" else { return }
+        if !Core.launchAtLogin { Core.setLaunchAtLogin(true) }
+        launchAtLogin = Core.launchAtLogin
+        UserDefaults.standard.set(true, forKey: "loginItemDefaultApplied")
+    }
+
+    /// Пинг до прокси и до Claude через текущий прокси (основной или запасной).
+    func measurePing() async {
+        guard !pinging, !snapshotMode else { return }
+        var proxy = saved.proxy
+        if status?.onBackup == true, let b = saved.backup_proxy { proxy = b }
+        guard !proxy.server.isEmpty else { return }
+        pinging = true
+        ping = await Ping.measure(proxy)
+        pinging = false
     }
 
     // MARK: журнал
@@ -477,7 +529,7 @@ final class Store {
                 try await Core.ctl("start")
                 phases[.tunnel] = .ok
             }
-            autoConnect = true
+            userStopped = false
 
             begin(.login)
             if !Core.launchAtLogin { Core.setLaunchAtLogin(true) }
@@ -486,6 +538,7 @@ final class Store {
             notice = blockedByVPN == nil ? "Подключено" : nil
             await refresh()
             await refreshEvents()
+            if status?.tun_up == true { Task { await measurePing() } }
             return true
         } catch {
             phases[current] = .err(error.localizedDescription)
@@ -516,7 +569,7 @@ final class Store {
     func disconnect() {
         perform("stop") { [weak self] in
             try await Core.ctl("stop")
-            await MainActor.run { self?.autoConnect = false }
+            await MainActor.run { self?.userStopped = true; self?.ping = nil }
             return "Туннель выключен. Kill switch для Anthropic продолжает работать."
         }
     }
@@ -581,7 +634,6 @@ final class Store {
             try? await Core.setTerminalEnv(false, directDomains: [])
             try await Core.uninstall()
             await MainActor.run {
-                self?.autoConnect = false
                 self?.log("info", "core_removed", "Ядро удалено, kill switch снят")
             }
             return "Ядро удалено, kill switch снят"

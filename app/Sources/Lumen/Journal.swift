@@ -86,7 +86,7 @@ struct DiagItem: Identifiable {
     var detail: String
 }
 
-private final class Once: @unchecked Sendable {
+final class Once: @unchecked Sendable {
     private let lock = NSLock()
     private var done = false
     func take() -> Bool {
