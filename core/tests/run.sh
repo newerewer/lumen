@@ -60,9 +60,9 @@ EOF
 cat > "$B/curl" <<EOF
 #!/bin/bash
 cfg="\$(cat)"
-w="" url=""
+w="" url="" out=""
 while [ \$# -gt 0 ]; do
-  case "\$1" in -w) w="\$2"; shift ;; -o|-K|--max-time) shift ;; -*) ;; *) url="\$1" ;; esac
+  case "\$1" in -w) w="\$2"; shift ;; -o) out="\$2"; shift ;; -K|--max-time) shift ;; -*) ;; *) url="\$1" ;; esac
   shift
 done
 host="\$(printf '%s\n' "\$cfg" | sed -n 's|^proxy = "[a-z0-9]*://\[\{0,1\}\([^]"]*\)\]\{0,1\}:[0-9]*"\$|\1|p')"
@@ -73,6 +73,9 @@ case "\$url" in
   https://ipinfo.io/json)
     if [ -e "$T/st.ipinfo" ]; then cat "$T/st.ipinfo"
     else printf '{"ip":"%s","country":"%s","city":"City","org":"AS1 Test"}' "\$host" "\$(cat "$T/st.cc.\$host" 2>/dev/null || echo NL)"; fi ;;
+  https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-anthropic.srs)
+    [ -e "$T/st.srs" ] || exit 22
+    cp "$T/st.srs" "\${out:-/dev/stdout}" ;;
   *) exit 6 ;;
 esac
 EOF
@@ -88,14 +91,23 @@ EOF
 printf '#!/bin/bash\nexit 0\n' > "$B/chown"
 chmod +x "$B"/*
 
-# sing-box в каталоге данных: настоящий `check`, если передан SINGBOX, иначе всегда «ок».
+# sing-box в каталоге данных: настоящий, если передан SINGBOX. Иначе заглушка: `check` всегда «ок»,
+# `rule-set decompile` отдаёт заранее подготовленный JSON (st.decompile) или падает.
 if [ -n "${SINGBOX:-}" ]; then
   printf '#!/bin/bash\nexec %q "$@"\n' "$SINGBOX" > "$D/sing-box"
 else
-  printf '#!/bin/bash\nexit 0\n' > "$D/sing-box"
+  cat > "$D/sing-box" <<EOF
+#!/bin/bash
+if [ "\$1 \$2" = "rule-set decompile" ]; then
+  [ -e "$T/st.decompile" ] && cmp -s "\$3" "$T/st.srs" || exit 1
+  cp "$T/st.decompile" "\$5"
+fi
+exit 0
+EOF
 fi
 chmod +x "$D/sing-box"
 cp "$CORE/render.jq" "$D/render.jq"
+cp "$CORE/geosite-anthropic.srs" "$D/geosite-anthropic.srs"
 
 # ctl: свои PATH и каталог данных, без проверки на root, без пауз между проверками прокси.
 sed -e "s|^export PATH=.*|export PATH=\"$B:/usr/bin:/bin:/usr/sbin:/sbin\"|" \
@@ -104,6 +116,7 @@ sed -e "s|^export PATH=.*|export PATH=\"$B:/usr/bin:/bin:/usr/sbin:/sbin\"|" \
     -e 's|^PROBE_EVERY=.*|PROBE_EVERY=0|' \
     -e 's|^MAIN_RETRY_EVERY=.*|MAIN_RETRY_EVERY=0|' \
     -e 's|^EXIT_EVERY=.*|EXIT_EVERY=0|' \
+    -e 's|^GEOSITE_EVERY=.*|GEOSITE_EVERY=86400|' \
     "$CORE/ctl" > "$T/ctl"
 grep -q "^DATA=\"$D\"" "$T/ctl" || { echo "не удалось подменить DATA в ctl"; exit 1; }
 # Пауза «при сбое — каждые 20 с» в тестах тоже не нужна.
@@ -116,7 +129,7 @@ SETTINGS="$H/Library/Application Support/Lumen/settings.json"
 kinds() { jq -r .kind "$D/events.log" 2>/dev/null | tr '\n' ' '; }
 last_kinds() { jq -r .kind "$D/events.log" 2>/dev/null | tail -n "$1" | tr '\n' ' ' | sed 's/ $//'; }
 clear_events() { : > "$D/events.log"; }
-render() { jq -f "$CORE/render.jq" --arg home /Users/t --argjson port 20807 "$@"; }
+render() { jq -f "$CORE/render.jq" --arg home /Users/t --argjson port 20807 --arg data "$CORE" "$@"; }
 
 # ------------------------------------------------------------------ render.jq
 section "render.jq: проверка настроек"
@@ -133,6 +146,14 @@ check "пустой запасной прокси не мешает" 'jq ".backu
 check "which=backup без запасного — ошибка" '! render --arg which backup "$EX" >/dev/null 2>&1'
 jq '.backup_proxy={type:"http",server:"198.51.100.20",port:8080}' "$EX" > "$T/s-backup.json"
 check "which=backup берёт запасной" '[ "$(render --arg which backup "$T/s-backup.json" | jq -r ".outbounds[0].server")" = 198.51.100.20 ]'
+check "geosite: rule-set подключён и указывает на файл ядра" \
+  '[ "$(jq -r ".route.rule_set[0].path" "$T/r1.json")" = "$CORE/geosite-anthropic.srs" ]'
+check "geosite: TCP через прокси, UDP отклоняется" \
+  '[ "$(jq -c "[.route.rules[] | select(.rule_set == [\"geosite-anthropic\"]) | .action] " "$T/r1.json")" = "[\"reject\",\"route\"]" ]'
+check "geosite: DNS этих доменов — через прокси" \
+  '[ "$(jq -r ".dns.rules[] | select(.rule_set == [\"geosite-anthropic\"]) | .server" "$T/r1.json")" = remote ]'
+check "geosite: правило Anthropic раньше «напрямую»" \
+  '[ "$(jq ".direct_domains=[\"claude.ai\"]" "$EX" | render | jq "[.route.rules[] | (.rule_set // .domain_suffix // [] | tostring)] | (index(\"[\\\"geosite-anthropic\\\"]\") < index(\"[\\\"claude.ai\\\"]\"))")" = true ]'
 check "терминал выключен — вход term-in закрыт" \
   '[ "$(jq ".apps.terminal=false" "$EX" | render | jq -r ".route.rules[0].action")" = reject ]'
 if [ -n "${SINGBOX:-}" ]; then
@@ -250,6 +271,38 @@ ctl stop >/dev/null
 touch "$T/st.down.203.0.113.10"; ctl watch >/dev/null; ctl watch >/dev/null
 check "туннель выключен — прокси не проверяется" '[ "$(kinds)" = "tunnel_off " ]'
 rm -f "$T/st.down.203.0.113.10"
+
+# ------------------------------------------------------------------ база доменов
+section "служба: обновление базы доменов Anthropic"
+cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1
+ctl start >/dev/null 2>&1; ctl watch >/dev/null
+before="$(cksum < "$D/geosite-anthropic.srs")"
+clear_events
+sed -i.bak 's/^GEO_AT=.*/GEO_AT=0/' "$D/health"; rm -f "$T/st.srs"; ctl watch >/dev/null
+check "база не скачалась — файл прежний, тишина" '[ "$(cksum < "$D/geosite-anthropic.srs")" = "$before" ] && [ -z "$(kinds)" ]'
+# make_srs <json>: база для «скачивания». С настоящим sing-box — настоящий .srs, иначе заглушка.
+make_srs() {
+  printf '%s' "$1" > "$T/st.decompile"
+  if [ -n "${SINGBOX:-}" ]; then
+    "$SINGBOX" rule-set compile "$T/st.decompile" -o "$T/st.srs"
+  else
+    printf 'SRS-%s' "$(printf '%s' "$1" | cksum | cut -d" " -f1)" > "$T/st.srs"
+  fi
+}
+make_srs '{"version":1,"rules":[{"domain_suffix":["anthropic.com","example.org"]}]}'
+sed -i.bak 's/^GEO_AT=.*/GEO_AT=0/' "$D/health"; ctl watch >/dev/null
+check "в базе нет claude.ai — не ставим, предупреждение" '[ "$(cksum < "$D/geosite-anthropic.srs")" = "$before" ] && [ "$(kinds)" = "geosite_bad " ]'
+clear_events
+make_srs '{"version":1,"rules":[{"domain_suffix":["anthropic.com","claude.ai","claude.com"],"domain":"x.sentry.io"}]}'
+sed -i.bak 's/^GEO_AT=.*/GEO_AT=0/' "$D/health"; ctl watch >/dev/null
+check "хорошая база — поставлена" 'cmp -s "$D/geosite-anthropic.srs" "$T/st.srs" && [ "$(kinds)" = "geosite_updated " ]'
+check "в событии число доменов" 'jq -r .msg "$D/events.log" | grep -q "4 доменов"'
+clear_events
+sed -i.bak 's/^GEO_AT=.*/GEO_AT=0/' "$D/health"; ctl watch >/dev/null
+check "та же база ещё раз — без события" '[ -z "$(kinds)" ]'
+ctl watch >/dev/null
+check "раньше суток не скачиваем" '[ -z "$(kinds)" ]'
+ctl stop >/dev/null
 
 # ------------------------------------------------------------------ другой VPN, запуск
 section "другой VPN"

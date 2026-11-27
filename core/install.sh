@@ -43,6 +43,9 @@ install -d -o root -g wheel -m 755 "$DATA"
 install -o root -g wheel -m 755 "$SB_REAL" "$DATA/sing-box"
 "$DATA/sing-box" version | head -1 || { echo "sing-box не запускается" >&2; exit 1; }
 install -o root -g wheel -m 644 "$SRC/render.jq" "$DATA/render.jq"
+# База доменов Anthropic: стартовая копия из приложения. Дальше её обновляет служба —
+# более свежую скачанную не затираем.
+[ -s "$DATA/geosite-anthropic.srs" ] || install -o root -g wheel -m 644 "$SRC/geosite-anthropic.srs" "$DATA/geosite-anthropic.srs"
 install -o root -g wheel -m 755 "$SRC/ctl" "$CTL"
 
 cat > "$DATA/local.lumen.singbox.plist" <<EOF

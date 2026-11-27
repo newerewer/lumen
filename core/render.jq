@@ -2,7 +2,8 @@
 # Вход (stdin): settings.json пользователя. Структуру конфига задаёт только этот
 # файл (он принадлежит root); из настроек берутся лишь проверенные значения.
 # Аргументы: --arg home <домашний каталог пользователя>, --argjson port <порт входа терминала>,
-#            --arg which main|backup — какой прокси сделать выходом (по умолчанию основной).
+#            --arg which main|backup — какой прокси сделать выходом (по умолчанию основной),
+#            --arg data <каталог ядра> — где лежит geosite-anthropic.srs.
 
 def fail(msg): error("settings: " + msg);
 
@@ -12,6 +13,11 @@ def anth_domains: [
   "o1158394.ingest.us.sentry.io", "http-intake.logs.us5.datadoghq.com", "cdn.growthbook.io",
   "sift.com", "siftscience.com", "hexagon-cdn.com", "hexagon-analytics.com"
 ];
+
+# Общая база доменов Anthropic (geosite-anthropic из SagerNet/sing-geosite, источник — v2fly).
+# Работает вместе с anth_domains: в ней больше доменов Anthropic, но нет GrowthBook, Sift и Hexagon.
+# Файл лежит рядом с ядром, служба обновляет его раз в сутки через прокси; sing-box перечитывает его сам.
+def geosite: "geosite-anthropic";
 
 # https://platform.claude.com/docs/en/api/ip-addresses
 def anth_ips: ["160.79.104.0/21", "153.61.208.0/20", "153.61.224.0/22", "2607:6bc0::/48"];
@@ -79,6 +85,7 @@ def app_regexes($home):
   | unique;
 
 ($ARGS.named.which // "main") as $which
+| ($ARGS.named.data // "/Library/Application Support/Lumen") as $data
 | validate
 | if $which == "backup" and (has_backup | not) then fail("запасной прокси не задан") else . end
 | (if $which == "backup" then .backup_proxy else .proxy end) as $p
@@ -91,7 +98,10 @@ def app_regexes($home):
         { type: "local", tag: "local" },
         { type: "https", tag: "remote", server: "1.1.1.1", detour: "proxy" }
       ],
-      rules: [ { domain_suffix: anth_domains, server: "remote" } ],
+      rules: [
+        { domain_suffix: anth_domains, server: "remote" },
+        { rule_set: [geosite], server: "remote" }
+      ],
       final: "local"
     },
     inbounds: [
@@ -131,7 +141,9 @@ def app_regexes($home):
           # Anthropic: только через прокси. UDP (QUIC) отбиваем, чтобы клиент сразу ушёл на TCP.
           { network: "udp", domain_suffix: anth_domains, action: "reject" },
           { network: "udp", ip_cidr: anth_ips, action: "reject" },
+          { network: "udp", rule_set: [geosite], action: "reject" },
           { domain_suffix: anth_domains, action: "route", outbound: "proxy" },
+          { rule_set: [geosite], action: "route", outbound: "proxy" },
           { ip_cidr: anth_ips, action: "route", outbound: "proxy" }
         ]
         + (if ($direct | length) > 0
@@ -144,6 +156,9 @@ def app_regexes($home):
         + (if (.apps // {}).terminal
              then [ { inbound: ["term-in"], action: "route", outbound: "proxy" } ] else [] end)
       ),
+      rule_set: [
+        { type: "local", tag: geosite, format: "binary", path: ($data + "/geosite-anthropic.srs") }
+      ],
       final: "direct"
     }
   }

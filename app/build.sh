@@ -13,7 +13,7 @@ APP="build/Lumen.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/core"
 cp "$BIN" "$APP/Contents/MacOS/Lumen"
-for f in ctl render.jq install.sh uninstall.sh terminal-env.sh settings.example.json; do
+for f in ctl render.jq geosite-anthropic.srs install.sh uninstall.sh terminal-env.sh settings.example.json; do
   cp "../core/$f" "$APP/Contents/Resources/core/"
 done
 chmod 755 "$APP/Contents/Resources/core/"{ctl,install.sh,uninstall.sh,terminal-env.sh}
@@ -26,6 +26,8 @@ chmod 755 "$APP/Contents/Resources/core/sing-box"
 "$APP/Contents/Resources/core/sing-box" version | head -1
 mkdir -p "$APP/Contents/Resources/third_party/sing-box"
 cp ../third_party/sing-box/LICENSE ../third_party/sing-box/NOTICE.md "$APP/Contents/Resources/third_party/sing-box/"
+mkdir -p "$APP/Contents/Resources/third_party/geosite"
+cp ../third_party/geosite/NOTICE.md "$APP/Contents/Resources/third_party/geosite/"
 cp ../LICENSE "$APP/Contents/Resources/LICENSE"
 
 # Иконка: рисует само приложение (AppIcon.swift), отсюда — все размеры и .icns.

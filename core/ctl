@@ -47,6 +47,9 @@ EXIT_OFF="$DATA/exit.off"                 # пользователь выклю�
 PROBE_EVERY=60       # с; при сбое — каждые 20 с
 MAIN_RETRY_EVERY=300 # с; на запасном — как часто пробовать основной
 EXIT_EVERY=1800      # с
+GEOSITE="$DATA/geosite-anthropic.srs"     # база доменов Anthropic для sing-box
+GEOSITE_URL="https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-anthropic.srs"
+GEOSITE_EVERY=86400  # с
 ANTH_IPS="160.79.104.0/21 153.61.208.0/20 153.61.224.0/22 2607:6bc0::/48"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
@@ -71,7 +74,7 @@ dur() {
 }
 
 H_TUN=off H_DOWN=0 H_PID="" H_VPN="" H_KS="" H_BOOT=""
-H_PROXY="" H_FAILS=0 H_PROBE_AT=0 H_MAIN_AT=0 H_MAIN_OK=0 H_EXIT_AT=0
+H_PROXY="" H_FAILS=0 H_PROBE_AT=0 H_MAIN_AT=0 H_MAIN_OK=0 H_EXIT_AT=0 H_GEO_AT=0
 health_load() {
   [ -f "$HEALTH" ] || return 0
   local k v
@@ -80,19 +83,19 @@ health_load() {
     case "$k" in
       TUN) H_TUN=$v ;; DOWN) H_DOWN=$v ;; PID) H_PID=$v ;; VPN) H_VPN=$v ;; KS) H_KS=$v ;; BOOT) H_BOOT=$v ;;
       PROXY) H_PROXY=$v ;; FAILS) H_FAILS=$v ;; PROBE_AT) H_PROBE_AT=$v ;; MAIN_AT) H_MAIN_AT=$v ;;
-      MAIN_OK) H_MAIN_OK=$v ;; EXIT_AT) H_EXIT_AT=$v ;;
+      MAIN_OK) H_MAIN_OK=$v ;; EXIT_AT) H_EXIT_AT=$v ;; GEO_AT) H_GEO_AT=$v ;;
     esac
   done < "$HEALTH"
   local n
-  for n in H_DOWN H_FAILS H_PROBE_AT H_MAIN_AT H_MAIN_OK H_EXIT_AT; do
+  for n in H_DOWN H_FAILS H_PROBE_AT H_MAIN_AT H_MAIN_OK H_EXIT_AT H_GEO_AT; do
     case "${!n}" in ""|*[!0-9]*) printf -v "$n" 0 ;; esac
   done
 }
 health_save() {
   ( umask 077
-    printf 'TUN=%s\nDOWN=%s\nPID=%s\nVPN=%s\nKS=%s\nBOOT=%s\nPROXY=%s\nFAILS=%s\nPROBE_AT=%s\nMAIN_AT=%s\nMAIN_OK=%s\nEXIT_AT=%s\n' \
+    printf 'TUN=%s\nDOWN=%s\nPID=%s\nVPN=%s\nKS=%s\nBOOT=%s\nPROXY=%s\nFAILS=%s\nPROBE_AT=%s\nMAIN_AT=%s\nMAIN_OK=%s\nEXIT_AT=%s\nGEO_AT=%s\n' \
       "$H_TUN" "$H_DOWN" "$H_PID" "$H_VPN" "$H_KS" "$H_BOOT" \
-      "$H_PROXY" "$H_FAILS" "$H_PROBE_AT" "$H_MAIN_AT" "$H_MAIN_OK" "$H_EXIT_AT" > "$HEALTH.tmp" ) && mv -f "$HEALTH.tmp" "$HEALTH"
+      "$H_PROXY" "$H_FAILS" "$H_PROBE_AT" "$H_MAIN_AT" "$H_MAIN_OK" "$H_EXIT_AT" "$H_GEO_AT" > "$HEALTH.tmp" ) && mv -f "$HEALTH.tmp" "$HEALTH"
 }
 
 singbox_pid() { launchctl print "system/$LABEL" 2>/dev/null | awk '$1 == "pid" { print $3; exit }'; }
@@ -194,6 +197,33 @@ exit_check() {
   ( umask 077; printf '%s\n' "$info" > "$EXIT_INFO.tmp" ) && mv -f "$EXIT_INFO.tmp" "$EXIT_INFO"
 }
 
+# Свежая база доменов Anthropic: скачиваем через прокси и ставим, только если она читается
+# и в ней есть основные домены. Пишем в тот же файл (не mv) — sing-box следит за ним и перечитает сам;
+# если файл не прочитается, sing-box оставит прежний список.
+geosite_update() {
+  local cfg=$1 tmp js n
+  tmp="$(mktemp "$DATA/geosite.XXXXXX")" || return 1
+  js="$tmp.json"
+  if ! via_proxy "$cfg" "$GEOSITE_URL" -f -o "$tmp" 2>/dev/null; then
+    rm -f "$tmp"; return 1
+  fi
+  if [ "$(stat -f %z "$tmp" 2>/dev/null || echo 0)" -gt 1048576 ] \
+     || ! "$SINGBOX" rule-set decompile "$tmp" -o "$js" >/dev/null 2>&1 \
+     || ! n="$(jq_ -e 'def list: if type == "string" then [.] elif type == "array" then . else [] end;
+                       [.rules[] | (.domain_suffix | list) + (.domain | list)] | add // []
+                       | if (index("anthropic.com") and index("claude.ai")) then length else error("нет основных доменов") end' "$js" 2>/dev/null)"; then
+    rm -f "$tmp" "$js"
+    ev warn geosite_bad "Свежая база доменов Anthropic не прошла проверку — оставлена прежняя"
+    return 1
+  fi
+  rm -f "$js"
+  if ! cmp -s "$tmp" "$GEOSITE"; then
+    cat "$tmp" > "$GEOSITE" && chmod 644 "$GEOSITE"
+    ev info geosite_updated "База доменов Anthropic обновлена: $n доменов"
+  fi
+  rm -f "$tmp"
+}
+
 # Раз в минуту (при сбое — чаще) проверяем текущий прокси. Два провала подряд — событие и,
 # если задан запасной и он отвечает, переключение на него. С запасного возвращаемся, когда
 # основной ответит два раза подряд (проверка раз в 5 минут).
@@ -239,6 +269,10 @@ watch_proxy() {
   if [ ! -e "$EXIT_OFF" ] && [ "$H_PROXY" != bad ] && [ $((now - H_EXIT_AT)) -ge $EXIT_EVERY ]; then
     H_EXIT_AT=$now
     exit_check "$(proxy_config "$act")" || true
+  fi
+  if [ "$H_PROXY" != bad ] && [ $((now - H_GEO_AT)) -ge $GEOSITE_EVERY ]; then
+    H_GEO_AT=$now
+    geosite_update "$(proxy_config "$act")" || true
   fi
 }
 
@@ -498,7 +532,7 @@ render_to() {
   tmp="$(mktemp "$DATA/config.XXXXXX")" || die "mktemp"
   chmod 600 "$tmp"
   if ! printf '%s' "$APPLY_RAW" | jq_ -f "$RENDER" --arg home "$APPLY_HOME" --argjson port "$TERM_PORT" \
-       --arg which "$1" > "$tmp"; then
+       --arg which "$1" --arg data "$DATA" > "$tmp"; then
     rm -f "$tmp"; die "настройки не прошли проверку"
   fi
   if ! "$SINGBOX" check -c "$tmp" >&2; then
