@@ -65,6 +65,14 @@ struct OverviewPage: View {
 
     @ViewBuilder private func details(_ state: Store.TunnelState) -> some View {
         VStack(spacing: 14) {
+            if let u = store.update { UpdateBanner(release: u) }
+            if state == .on, let s = store.status, s.proxy_state == "bad" {
+                Banner(tone: .bad, text: s.onBackup || s.has_backup != true
+                       ? "Прокси не отвечает. Запросы к Anthropic и приложения из списка сейчас никуда не уходят — подробности в «Журнале»."
+                       : "Основной прокси не отвечает, запасной тоже. Подробности в «Журнале».")
+            } else if state == .on, store.status?.onBackup == true {
+                Banner(tone: .warn, text: "Основной прокси не отвечал — работает запасной, IP выхода другой. Lumen вернётся на основной сам.")
+            }
             if state == .blockedByVPN, let i = store.status?.other_vpn_if {
                 Banner(tone: .warn, text: "Трафик держит другой VPN (интерфейс \(i), например Happ). Выключите его сами — Lumen его не трогает. Kill switch для Anthropic работает и с ним.")
             }
@@ -74,9 +82,13 @@ struct OverviewPage: View {
 
             InfoList {
                 InfoRow(icon: "globe", title: "Прокси", value: proxyValue,
-                        tone: store.lastProbe.map { $0.ok ? .ok : .bad } ?? .idle,
+                        tone: proxyTone,
                         mono: !store.saved.proxy.server.isEmpty) { store.page = .proxy }
                 RowDivider()
+                if state == .on, let e = store.status?.exit {
+                    InfoRow(icon: "location", title: "Выход", value: Country.label(e), tone: .ok) { store.page = .journal }
+                    RowDivider()
+                }
                 InfoRow(icon: "shield.lefthalf.filled", title: "Kill switch",
                         value: store.killSwitchOn ? "Активен"
                             : !store.coreInstalled ? "Не установлен"
@@ -142,9 +154,21 @@ struct OverviewPage: View {
 
     private var proxyValue: String {
         guard !store.saved.proxy.server.isEmpty else { return "не указан" }
+        if store.status?.onBackup == true, let b = store.saved.backup_proxy {
+            return "Запасной · " + b.type.title + " · " + b.server + ":" + String(b.port)
+        }
         var v = store.saved.proxy.type.title + " · " + store.saved.proxy.server + ":" + String(store.saved.proxy.port)
         if let ms = store.lastProbe?.millis { v += "  ·  \(ms) мс" }
         return v
+    }
+
+    private var proxyTone: Tone {
+        if let s = store.status, s.tun_up {
+            if s.proxy_state == "bad" { return .bad }
+            if s.onBackup { return .warn }
+            if s.proxy_state == "ok" { return .ok }
+        }
+        return store.lastProbe.map { $0.ok ? .ok : .bad } ?? .idle
     }
 
     private var appsCountText: String {
@@ -201,6 +225,9 @@ struct ProxyPage: View {
     @Environment(Store.self) private var store
     @State private var paste = ""
     @State private var showPassword = false
+    @State private var backupPaste = ""
+    @State private var backupProbe: ProxyProbe.Result?
+    @State private var backupProbing = false
 
     var body: some View {
         @Bindable var store = store
@@ -233,6 +260,8 @@ struct ProxyPage: View {
                     Spacer()
                 }
             }
+
+            backupSection
 
             } right: {
             FormSection(title: "Вход", footer: "Пароль хранится в файле настроек, доступном только вам.") {
@@ -281,6 +310,68 @@ struct ProxyPage: View {
                     .disabled(store.busy != nil || !store.isDirty || store.draft.proxy.server.isEmpty)
             }
         }
+    }
+
+    private var backupSection: some View {
+        FormSection(title: "Запасной прокси",
+                    footer: "Необязательно. Если основной не отвечает около минуты, Lumen переключится на запасной, а когда основной оживёт — вернётся. IP выхода при этом меняется.") {
+            if let b = store.draft.backup_proxy {
+                FormRow(label: "Прокси") {
+                    Text(Self.label(b))
+                        .font(.system(size: 13, design: .monospaced)).foregroundStyle(Palette.fg)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Убрать") { store.draft.backup_proxy = nil; backupProbe = nil }
+                        .buttonStyle(SecondaryButtonStyle(tint: Palette.loss))
+                }
+                RowDivider(inset: 14)
+                HStack(spacing: 10) {
+                    if let p = backupProbe {
+                        Image(systemName: p.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(p.ok ? Palette.ok : Palette.loss)
+                        Text(p.ok ? "Отвечает" + (p.millis.map { " · \($0) мс" } ?? "") : p.message)
+                            .font(.system(size: 13)).foregroundStyle(Palette.silver)
+                    } else {
+                        Text("Ещё не проверялся").font(.system(size: 13)).foregroundStyle(Palette.silverFaint)
+                    }
+                    Spacer()
+                    Button(backupProbing ? "Проверяю…" : "Проверить") {
+                        backupProbing = true
+                        Task {
+                            backupProbe = await ProxyProbe.check(b)
+                            backupProbing = false
+                        }
+                    }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(backupProbing)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 10)
+            } else {
+                FormRow(label: "Строка") {
+                    InputField("socks5:// или http://логин:пароль@хост:порт", text: $backupPaste).formField()
+                        .onSubmit(applyBackup)
+                    Button("Добавить", action: applyBackup).buttonStyle(SecondaryButtonStyle())
+                        .disabled(backupPaste.isEmpty)
+                }
+            }
+        }
+    }
+
+    private static func label(_ b: ProxySettings) -> String {
+        var s = b.type.title + " · " + b.server + ":" + String(b.port)
+        if !b.username.isEmpty { s += " · " + b.username }
+        return s
+    }
+
+    private func applyBackup() {
+        guard let p = ProxyParser.parse(backupPaste, defaultType: store.draft.proxy.type) else {
+            store.error = "Не удалось разобрать строку запасного прокси"
+            return
+        }
+        store.draft.backup_proxy = p
+        backupPaste = ""
+        backupProbe = nil
+        store.error = nil
     }
 
     private func applyPaste() {
@@ -564,6 +655,25 @@ struct SettingsPage: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Запускать при входе в систему").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
                             Text("Если туннель был включён, он поднимется сам, без пароля")
+                                .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .toggleStyle(BrandToggleStyle())
+                    CardDivider()
+                    Toggle(isOn: Binding(get: { store.draft.exit_check != false },
+                                         set: { store.draft.exit_check = $0 ? nil : false })) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Показывать IP и страну выхода").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
+                            Text("Раз в 30 минут через ваш прокси к ipinfo.io: сервис видит только адрес прокси. Смена страны попадёт в журнал")
+                                .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .toggleStyle(BrandToggleStyle())
+                    CardDivider()
+                    Toggle(isOn: Binding(get: { store.updateCheckOn }, set: { store.setUpdateCheck($0) })) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Проверять обновления").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
+                            Text("Раз в 12 часов — последний релиз на GitHub. Сейчас версия \(Updater.currentVersion)")
                                 .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
                         }
                     }

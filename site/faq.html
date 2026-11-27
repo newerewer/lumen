@@ -97,7 +97,8 @@
       </table></div></div></details>
     <details data-t="proxy" id="q6"><summary>Что будет, если прокси упадёт?</summary><div>
       <p>Запросы к Anthropic и приложения из списка перестанут ходить — но не уйдут с вашего настоящего IP.
-        Остальные программы продолжат работать напрямую.</p></div></details>
+        Остальные программы продолжат работать напрямую. Lumen заметит это примерно за минуту и запишет в «Журнал».
+        Если задан <b>запасной прокси</b>, Lumen сам переключится на него и вернётся, когда основной оживёт.</p></div></details>
     <details data-t="proxy" id="q7"><summary>Как сменить прокси?</summary><div>
       <p>«Прокси» → вставьте новую строку в «Быструю вставку» → «Разобрать» → «Сохранить». Туннель подхватит
         новый прокси сам.</p></div></details>
@@ -140,8 +141,14 @@
   <div class="faq-group" data-group>
     <h2>🔒 Безопасность</h2>
     <details data-t="sec" id="q13"><summary>Lumen куда-то отправляет данные?</summary><div>
-      <p>Нет. Нет телеметрии, автообновлений и аналитики. Lumen обращается только к вашему прокси; проверка прокси —
-        запрос к <code>api.anthropic.com</code> через сам прокси.</p></div></details>
+      <p>Телеметрии и аналитики нет. Все сетевые запросы Lumen:</p>
+      <div class="table"><table>
+        <tr><th>Куда</th><th>Зачем</th><th>Как часто</th></tr>
+        <tr><td><code>api.anthropic.com</code> через ваш прокси</td><td>прокси пускает к Anthropic</td><td>раз в минуту, пока туннель включён</td></tr>
+        <tr><td><code>ipinfo.io</code> через ваш прокси</td><td>IP и страна выхода</td><td>раз в 30 минут; выключается в «Настройках»</td></tr>
+        <tr><td><code>api.github.com</code> напрямую</td><td>есть ли новая версия</td><td>раз в 12 часов; выключается в «Настройках»</td></tr>
+      </table></div>
+      <p>Сервисы IP видят только адрес прокси.</p></div></details>
     <details data-t="sec" id="q14"><summary>Где хранится пароль от прокси?</summary><div>
       <p>В <code>~/Library/Application Support/Lumen/settings.json</code> с правами только для вашего пользователя.</p></div></details>
     <details data-t="sec" id="q15"><summary>Зачем пароль администратора?</summary><div>

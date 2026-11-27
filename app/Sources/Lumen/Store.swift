@@ -59,6 +59,10 @@ final class Store {
     var diagnosticsAt: Date?
     var journalSeen: Double = UserDefaults.standard.double(forKey: "journalSeen")
 
+    /// Новая версия на GitHub (если проверка обновлений включена и версию не отложили).
+    var update: Updater.Release?
+    var updateCheckOn = Updater.enabled
+
     /// Пользователь хочет, чтобы туннель был включён: поднимаем его при запуске приложения.
     var autoConnect: Bool {
         get { UserDefaults.standard.bool(forKey: "autoConnect") }
@@ -153,7 +157,28 @@ final class Store {
 
     private func pollEvents() async {
         if pollTick % 10 == 0 { await refreshEvents() }
+        if pollTick % 14400 == 0 { await checkUpdates() }   // при запуске и раз в 12 часов
         pollTick += 1
+    }
+
+    func checkUpdates() async {
+        guard !snapshotMode, Updater.enabled, let r = await Updater.latest(),
+              Updater.isNewer(r.version, than: Updater.currentVersion), r.version != Updater.skipped else {
+            if !Updater.enabled { update = nil }
+            return
+        }
+        update = r
+    }
+
+    func skipUpdate() {
+        Updater.skipped = update?.version
+        update = nil
+    }
+
+    func setUpdateCheck(_ on: Bool) {
+        Updater.enabled = on
+        updateCheckOn = on
+        if on { Task { await checkUpdates() } } else { update = nil }
     }
 
     func refreshEvents() async {
@@ -200,6 +225,8 @@ final class Store {
         let settings = saved
         Task {
             await refresh()
+            // Свежий IP выхода и состояние прокси от службы (только при работающем туннеле).
+            if status?.tun_up == true { _ = try? await Core.ctl("proxy-check"); await refresh() }
             let items = await Diagnostics.run(settings: settings, status: status, coreInstalled: coreInstalled)
             diagnostics = items
             diagnosticsAt = Date()

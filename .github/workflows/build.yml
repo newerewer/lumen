@@ -52,6 +52,9 @@ jobs:
             echo "SINGBOX=$(brew --prefix)/bin/sing-box" >> "$GITHUB_ENV"
           fi
 
+      - name: Тесты ядра
+        run: core/tests/run.sh
+
       - name: Сборка DMG
         run: app/make-dmg.sh
 

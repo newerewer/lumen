@@ -1,7 +1,8 @@
 # Строит конфиг sing-box из настроек пользователя.
 # Вход (stdin): settings.json пользователя. Структуру конфига задаёт только этот
 # файл (он принадлежит root); из настроек берутся лишь проверенные значения.
-# Аргументы: --arg home <домашний каталог пользователя>, --argjson port <порт входа терминала>.
+# Аргументы: --arg home <домашний каталог пользователя>, --argjson port <порт входа терминала>,
+#            --arg which main|backup — какой прокси сделать выходом (по умолчанию основной).
 
 def fail(msg): error("settings: " + msg);
 
@@ -25,16 +26,24 @@ def re_escape: gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)");
 def str_ok: type == "string" and (explode | all(. >= 32 and . != 127));
 
 # --- проверка входа -------------------------------------------------------
-def validate:
-  (.proxy // fail("нет блока proxy")) as $p
+def check_proxy($name):
+  . as $p
+  | if (type != "object") then fail("\($name): ожидается объект") else . end
   | if ($p.server | type) != "string" or ($p.server | test("^[A-Za-z0-9.:-]{1,253}$") | not)
-      then fail("proxy.server: ожидается IP или имя хоста") else . end
+      then fail("\($name).server: ожидается IP или имя хоста") else . end
   | if ($p.port | type) != "number" or $p.port != ($p.port | floor) or $p.port < 1 or $p.port > 65535
-      then fail("proxy.port: ожидается число 1-65535") else . end
+      then fail("\($name).port: ожидается число 1-65535") else . end
   | if (($p.type // "socks5") | IN("socks5", "http") | not)
-      then fail("proxy.type: socks5 или http") else . end
+      then fail("\($name).type: socks5 или http") else . end
   | if ($p.username // "" | str_ok | not) or ($p.password // "" | str_ok | not)
-      then fail("proxy.username/password: строки без управляющих символов") else . end
+      then fail("\($name).username/password: строки без управляющих символов") else . end;
+
+# Запасной прокси задан, если у него есть адрес.
+def has_backup: ((.backup_proxy // {}) | type) == "object" and ((.backup_proxy // {}).server // "") != "";
+
+def validate:
+  ((.proxy // fail("нет блока proxy")) | check_proxy("proxy")) as $_
+  | (if has_backup then (.backup_proxy | check_proxy("backup_proxy")) else . end) as $_
   | if (.apps // {} | type) != "object" or ((.apps // {}) | [.[]] | all(type == "boolean") | not)
       then fail("apps: ожидается объект с true/false") else . end
   | if ((.extra_process_paths // []) | type) != "array"
@@ -69,8 +78,10 @@ def app_regexes($home):
     ]
   | unique;
 
-validate
-| .proxy as $p
+($ARGS.named.which // "main") as $which
+| validate
+| if $which == "backup" and (has_backup | not) then fail("запасной прокси не задан") else . end
+| (if $which == "backup" then .backup_proxy else .proxy end) as $p
 | app_regexes($home) as $apps
 | (.direct_domains // []) as $direct
 | {

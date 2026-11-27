@@ -198,6 +198,32 @@ struct WindowShot: NSViewRepresentable {
             NSApp.appearance = NSAppearance(named: .aqua)
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-journal-light.png"))
+
+            // Выход, запасной прокси, обновление.
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            var sb = s
+            sb.backup_proxy = ProxySettings(type: .http, server: "198.51.100.20", port: 8080, username: "backup", password: "x")
+            store.saved = sb; store.draft = sb
+            store.status?.exit = ExitInfo(ip: "203.0.113.10", country: "NL", city: "Amsterdam", org: "AS64500 Example", t: now - 300)
+            store.status?.proxy_state = "ok"
+            store.status?.has_backup = true
+            store.update = Updater.Release(version: "0.4.0", page: URL(string: "https://github.com/newerewer/lumen/releases")!)
+            store.page = .overview
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-overview-exit.png"))
+            store.update = nil
+            store.status?.proxy_active = "backup"
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-overview-backup.png"))
+            store.status?.proxy_active = "main"
+            store.page = .proxy
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-proxy-backup.png"))
+            store.page = .settings
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-settings-toggles.png"))
+            store.saved = s; store.draft = s
+            NSApp.appearance = NSAppearance(named: .aqua)
             NSApp.appearance = NSAppearance(named: .aqua)
             for page in [Store.Page.overview, .proxy, .apps, .settings] {
                 store.page = page

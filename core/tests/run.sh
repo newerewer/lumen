@@ -1,0 +1,276 @@
+#!/bin/bash
+# Тесты ядра Lumen без root и без сети.
+#
+# ctl копируется во временный каталог; PATH, каталог данных и проверка на root подменяются,
+# а pfctl, launchctl, ifconfig, route, curl, dscl, sudo, chown и sing-box заменены заглушками,
+# состояние которых задают файлы st.* — так сценарии (падение туннеля, отказ прокси, сброс pf)
+# воспроизводятся за секунды.
+#
+#   core/tests/run.sh                  — всё
+#   SINGBOX=/путь/к/sing-box core/tests/run.sh   — ещё и `sing-box check` для собранных конфигов
+set -u
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+CORE="$ROOT/core"
+T="$(mktemp -d "${TMPDIR:-/tmp}/lumen-tests.XXXXXX")"
+trap 'rm -rf "$T"' EXIT
+B="$T/bin" D="$T/data" H="$T/home"
+mkdir -p "$B" "$D" "$H/Library/Application Support/Lumen"
+
+PASS=0 FAIL=0
+pass() { PASS=$((PASS + 1)); }
+fail() { FAIL=$((FAIL + 1)); printf '  ✗ %s\n' "$*"; }
+check() { if eval "$2"; then pass; else fail "$1"; fi; }
+section() { printf '• %s\n' "$*"; }
+
+# ------------------------------------------------------------------ заглушки
+cat > "$B/pfctl" <<EOF
+#!/bin/bash
+case "\$*" in
+  "-s info") [ -e "$T/st.en" ] && echo "Status: Enabled" || echo "Status: Disabled" ;;
+  "-a com.apple/lumen -s rules") [ -e "$T/st.rules" ] && echo "block return out quick on en0 to <lumen_anthropic>" ;;
+  "-s rules") echo 'anchor "com.apple/*" all' ;;
+  "-q -a com.apple/lumen -f -") cat >/dev/null; touch "$T/st.rules" ;;
+  "-q -a com.apple/lumen -F all") rm -f "$T/st.rules" ;;
+  "-E") touch "$T/st.en"; echo "Token : 4242" ;;
+  -X*) rm -f "$T/st.en" ;;
+esac
+exit 0
+EOF
+cat > "$B/launchctl" <<EOF
+#!/bin/bash
+case "\$1" in
+  print) [ -e "$T/st.loaded" ] || exit 1; printf '\tpid = %s\n' "\$(cat "$T/st.pid" 2>/dev/null || echo 100)" ;;
+  bootstrap) touch "$T/st.loaded" "$T/st.tun" ;;
+  bootout) rm -f "$T/st.loaded" "$T/st.tun" ;;
+  kickstart) touch "$T/st.tun"; echo \$(( \$(cat "$T/st.pid" 2>/dev/null || echo 100) + 1 )) > "$T/st.pid" ;;
+esac
+exit 0
+EOF
+cat > "$B/ifconfig" <<EOF
+#!/bin/bash
+[ "\$1" = "-l" ] && { echo "lo0 en0"; exit 0; }
+[ "\$1" = utun199 ] && [ -e "$T/st.tun" ] && exit 0
+exit 1
+EOF
+cat > "$B/route" <<EOF
+#!/bin/bash
+echo "  interface: \$(cat "$T/st.egress" 2>/dev/null || echo en0)"
+EOF
+# curl: настройки берёт из stdin (-K -). Прокси «лежит», если есть файл st.down.<хост>.
+cat > "$B/curl" <<EOF
+#!/bin/bash
+cfg="\$(cat)"
+w="" url=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in -w) w="\$2"; shift ;; -o|-K|--max-time) shift ;; -*) ;; *) url="\$1" ;; esac
+  shift
+done
+host="\$(printf '%s\n' "\$cfg" | sed -n 's|^proxy = "[a-z0-9]*://\[\{0,1\}\([^]"]*\)\]\{0,1\}:[0-9]*"\$|\1|p')"
+printf '%s\n' "\$cfg" | sed -n 's/^proxy-user = //p' > "$T/curl.user"
+[ ! -e "$T/st.down.\$host" ] || { echo "curl: (7) Failed to connect" >&2; exit 7; }
+case "\$url" in
+  https://api.anthropic.com/*) printf '%s' "\${w:+404 0.123}" ;;
+  https://ipinfo.io/json)
+    if [ -e "$T/st.ipinfo" ]; then cat "$T/st.ipinfo"
+    else printf '{"ip":"%s","country":"%s","city":"City","org":"AS1 Test"}' "\$host" "\$(cat "$T/st.cc.\$host" 2>/dev/null || echo NL)"; fi ;;
+  *) exit 6 ;;
+esac
+EOF
+cat > "$B/dscl" <<EOF
+#!/bin/bash
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>dsAttrTypeStandard:NFSHomeDirectory</key><array><string>%s</string></array></dict></plist>' "$H"
+EOF
+cat > "$B/sudo" <<'EOF'
+#!/bin/bash
+[ "$1" = "-u" ] && shift 2
+exec "$@"
+EOF
+printf '#!/bin/bash\nexit 0\n' > "$B/chown"
+chmod +x "$B"/*
+
+# sing-box в каталоге данных: настоящий `check`, если передан SINGBOX, иначе всегда «ок».
+if [ -n "${SINGBOX:-}" ]; then
+  printf '#!/bin/bash\nexec %q "$@"\n' "$SINGBOX" > "$D/sing-box"
+else
+  printf '#!/bin/bash\nexit 0\n' > "$D/sing-box"
+fi
+chmod +x "$D/sing-box"
+cp "$CORE/render.jq" "$D/render.jq"
+
+# ctl: свои PATH и каталог данных, без проверки на root, без пауз между проверками прокси.
+sed -e "s|^export PATH=.*|export PATH=\"$B:/usr/bin:/bin:/usr/sbin:/sbin\"|" \
+    -e "s|^DATA=.*|DATA=\"$D\"|" \
+    -e 's|^\[ "$(id -u)" -eq 0 \].*||' \
+    -e 's|^PROBE_EVERY=.*|PROBE_EVERY=0|' \
+    -e 's|^MAIN_RETRY_EVERY=.*|MAIN_RETRY_EVERY=0|' \
+    -e 's|^EXIT_EVERY=.*|EXIT_EVERY=0|' \
+    "$CORE/ctl" > "$T/ctl"
+grep -q "^DATA=\"$D\"" "$T/ctl" || { echo "не удалось подменить DATA в ctl"; exit 1; }
+# Пауза «при сбое — каждые 20 с» в тестах тоже не нужна.
+sed -i '' -e 's/\[ "\$H_FAILS" -eq 0 \] || every=20/:/' "$T/ctl" 2>/dev/null \
+  || sed -i -e 's/\[ "\$H_FAILS" -eq 0 \] || every=20/:/' "$T/ctl"
+
+export SUDO_USER=tester
+ctl() { bash "$T/ctl" "$@"; }
+SETTINGS="$H/Library/Application Support/Lumen/settings.json"
+kinds() { jq -r .kind "$D/events.log" 2>/dev/null | tr '\n' ' '; }
+last_kinds() { jq -r .kind "$D/events.log" 2>/dev/null | tail -n "$1" | tr '\n' ' ' | sed 's/ $//'; }
+clear_events() { : > "$D/events.log"; }
+render() { jq -f "$CORE/render.jq" --arg home /Users/t --argjson port 20807 "$@"; }
+
+# ------------------------------------------------------------------ render.jq
+section "render.jq: проверка настроек"
+EX="$CORE/settings.example.json"
+check "пример собирается" 'render "$EX" > "$T/r1.json"'
+check "выход — SOCKS5 по умолчанию" '[ "$(jq -r ".outbounds[0].type" "$T/r1.json")" = socks ]'
+check "http-прокси" '[ "$(jq ".proxy.type=\"http\"" "$EX" | render | jq -r ".outbounds[0].type")" = http ]'
+check "тип https отклоняется" '! jq ".proxy.type=\"https\"" "$EX" | render >/dev/null 2>&1'
+check "адрес с пробелом отклоняется" '! jq ".proxy.server=\"a b\"" "$EX" | render >/dev/null 2>&1'
+check "управляющий символ в пароле отклоняется" '! jq ".proxy.password=\"a\\u0001b\"" "$EX" | render >/dev/null 2>&1'
+check "порт 0 отклоняется" '! jq ".proxy.port=0" "$EX" | render >/dev/null 2>&1'
+check "кривой запасной прокси отклоняется" '! jq ".backup_proxy={server:\"x y\",port:1}" "$EX" | render >/dev/null 2>&1'
+check "пустой запасной прокси не мешает" 'jq ".backup_proxy={server:\"\",port:0}" "$EX" | render >/dev/null 2>&1'
+check "which=backup без запасного — ошибка" '! render --arg which backup "$EX" >/dev/null 2>&1'
+jq '.backup_proxy={type:"http",server:"198.51.100.20",port:8080}' "$EX" > "$T/s-backup.json"
+check "which=backup берёт запасной" '[ "$(render --arg which backup "$T/s-backup.json" | jq -r ".outbounds[0].server")" = 198.51.100.20 ]'
+check "терминал выключен — вход term-in закрыт" \
+  '[ "$(jq ".apps.terminal=false" "$EX" | render | jq -r ".route.rules[0].action")" = reject ]'
+if [ -n "${SINGBOX:-}" ]; then
+  check "sing-box check: основной" '"$SINGBOX" check -c "$T/r1.json"'
+  check "sing-box check: запасной http" 'render --arg which backup "$T/s-backup.json" > "$T/r2.json" && "$SINGBOX" check -c "$T/r2.json"'
+fi
+
+# ------------------------------------------------------------------ apply
+section "apply: конфиги основного и запасного прокси"
+cp "$EX" "$SETTINGS"
+check "apply без запасного" 'ctl apply >/dev/null 2>&1'
+check "есть config.main.json" '[ -f "$D/config.main.json" ]'
+check "нет config.backup.json" '[ ! -f "$D/config.backup.json" ]'
+check "рабочий конфиг = основной" 'cmp -s "$D/config.json" "$D/config.main.json"'
+check "рабочий конфиг только для root (600)" '[ "$(stat -f %Lp "$D/config.json" 2>/dev/null || stat -c %a "$D/config.json")" = 600 ]'
+jq '.backup_proxy={server:"198.51.100.20",port:1080,username:"bk",password:"p\"a\\\\ s"}' "$EX" > "$SETTINGS"
+check "apply с запасным" 'ctl apply >/dev/null 2>&1'
+check "есть config.backup.json" '[ -f "$D/config.backup.json" ]'
+check "активный — основной" '[ "$(cat "$D/proxy.active")" = main ]'
+jq '.exit_check=false' "$SETTINGS" > "$T/s.json" && cp "$T/s.json" "$SETTINGS"
+ctl apply >/dev/null 2>&1
+check "exit_check=false → exit.off" '[ -e "$D/exit.off" ]'
+jq 'del(.exit_check)' "$SETTINGS" > "$T/s.json" && cp "$T/s.json" "$SETTINGS"
+ctl apply >/dev/null 2>&1
+check "проверка IP снова включена" '[ ! -e "$D/exit.off" ]'
+
+# ------------------------------------------------------------------ туннель и kill switch
+section "служба: туннель, kill switch, другой VPN"
+ctl watch >/dev/null
+clear_events
+check "start" 'ctl start >/dev/null 2>&1'
+check "событие «туннель включён»" '[ "$(last_kinds 1)" = tunnel_on ]'
+ctl watch >/dev/null
+clear_events
+rm -f "$T/st.tun"; ctl watch >/dev/null; ctl watch >/dev/null
+check "туннель упал — одно событие" '[ "$(kinds)" = "tunnel_down " ]'
+touch "$T/st.tun"; ctl watch >/dev/null
+check "туннель поднялся" '[ "$(last_kinds 1)" = tunnel_up ]'
+check "в событии есть длительность перерыва" 'jq -r "select(.kind==\"tunnel_up\").msg" "$D/events.log" | grep -q "перерыв"'
+clear_events
+echo 555 > "$T/st.pid"; ctl watch >/dev/null
+check "sing-box перезапустился" '[ "$(kinds)" = "singbox_restart " ]'
+clear_events
+rm -f "$T/st.en"; ctl watch >/dev/null
+check "pf выключили — восстановлен и записано" '[ "$(kinds)" = "ks_pf " ] && [ -e "$T/st.en" ]'
+clear_events
+rm -f "$T/st.rules"; ctl watch >/dev/null
+check "правило пропало — восстановлено" '[ "$(kinds)" = "ks_rules " ] && [ -e "$T/st.rules" ]'
+clear_events
+ctl killswitch-off >/dev/null; ctl watch >/dev/null
+check "kill switch выключен: правило снято" '[ ! -e "$T/st.rules" ] && [ -e "$D/ks.off" ]'
+check "служба его не возвращает" 'ctl watch >/dev/null; [ ! -e "$T/st.rules" ]'
+check "status: wanted=false" '[ "$(ctl status | jq .killswitch.wanted)" = false ]'
+ctl killswitch-on >/dev/null
+check "kill switch включён: правило на месте" '[ -e "$T/st.rules" ] && [ ! -e "$D/ks.off" ]'
+check "события ks_off и ks_on" '[ "$(kinds)" = "ks_off ks_on " ]'
+clear_events
+sed -i.bak 's/^BOOT=.*/BOOT=1/' "$D/health"; rm -f "$T/st.en" "$T/st.rules"; ctl watch >/dev/null
+check "перезагрузка: «Mac перезагружен» без ложной тревоги про pf" '[ "$(kinds)" = "boot " ]'
+
+# ------------------------------------------------------------------ прокси
+section "служба: проверка прокси и запасной"
+ctl stop >/dev/null; ctl start >/dev/null 2>&1; ctl watch >/dev/null
+clear_events
+ctl watch >/dev/null
+check "прокси в порядке — тишина" '[ -z "$(kinds)" ]'
+check "IP выхода записан" '[ "$(jq -r .ip "$D/exit.json")" = 203.0.113.10 ] && [ "$(jq -r .country "$D/exit.json")" = NL ]'
+check "exit.json только для root" '[ "$(stat -f %Lp "$D/exit.json" 2>/dev/null || stat -c %a "$D/exit.json")" = 600 ]'
+check "логин и пароль дошли до curl без искажений" '[ "$(jq -r . "$T/curl.user")" = "bk:p\"a\\\\ s" ] || [ "$(jq -r . "$T/curl.user")" = "user:secret" ]'
+check "status: IP выхода и активный прокси" \
+  '[ "$(ctl status | jq -r ".exit.ip + \" \" + .proxy_active + \" \" + (.has_backup|tostring)")" = "203.0.113.10 main true" ]'
+echo DE > "$T/st.cc.198.51.100.20"
+touch "$T/st.down.203.0.113.10"
+ctl watch >/dev/null
+check "один провал — ещё не событие" '[ -z "$(kinds)" ]'
+ctl watch >/dev/null
+check "второй провал — переключение на запасной" '[ "$(kinds)" = "proxy_down proxy_failover exit_country " ]'
+check "рабочий конфиг = запасной" 'cmp -s "$D/config.json" "$D/config.backup.json" && [ "$(cat "$D/proxy.active")" = backup ]'
+check "смена страны выхода — сбой" 'jq -r "select(.kind==\"exit_country\").lvl" "$D/events.log" | grep -qx bad'
+check "логин запасного дошёл до curl без искажений" '[ "$(jq -r . "$T/curl.user")" = "bk:p\"a\\\\ s" ]'
+clear_events
+rm -f "$T/st.down.203.0.113.10"
+ctl watch >/dev/null
+check "основной ответил один раз — остаёмся на запасном" '[ "$(cat "$D/proxy.active")" = backup ]'
+ctl watch >/dev/null
+check "основной ответил дважды — возвращаемся" '[ "$(cat "$D/proxy.active")" = main ] && cmp -s "$D/config.json" "$D/config.main.json"'
+check "события возврата" '[ "$(kinds)" = "proxy_back exit_country " ]'
+clear_events
+touch "$T/st.down.203.0.113.10" "$T/st.down.198.51.100.20"
+ctl watch >/dev/null; ctl watch >/dev/null; ctl watch >/dev/null
+check "оба лежат: два события, без повторов" '[ "$(kinds)" = "proxy_down proxy_backup_down " ]'
+rm -f "$T/st.down.203.0.113.10" "$T/st.down.198.51.100.20"
+clear_events
+ctl watch >/dev/null
+check "прокси снова отвечает" '[ "$(kinds)" = "proxy_ok " ]'
+clear_events
+check "proxy-use backup" 'ctl proxy-use backup >/dev/null && [ "$(cat "$D/proxy.active")" = backup ]'
+check "событие ручного переключения" '[ "$(last_kinds 1)" = proxy_manual ]'
+ctl proxy-use main >/dev/null
+check "proxy-use чего попало — ошибка" '! ctl proxy-use other >/dev/null 2>&1'
+check "proxy-check отвечает JSON" '[ "$(ctl proxy-check | jq -r .probe | cut -d" " -f1)" = ok ]'
+printf '{"ip":"203.0.113.10","country":"N\\u0007L","city":"%s","org":"x\\u0000y"}' "$(printf 'a%.0s' $(seq 1 200))" > "$T/st.ipinfo"
+ctl proxy-check >/dev/null
+check "ответ сервиса IP очищается" \
+  '[ "$(jq -r .country "$D/exit.json")" = "" ] && [ "$(jq -r .city "$D/exit.json" | wc -c | tr -d " ")" -le 81 ] && [ "$(jq -r .org "$D/exit.json")" = xy ]'
+printf '{"ip":"1.2.3.4; rm -rf /","country":"NL"}' > "$T/st.ipinfo"
+cp "$D/exit.json" "$T/exit.before"
+ctl proxy-check >/dev/null
+check "кривой IP не принимается" 'cmp -s "$D/exit.json" "$T/exit.before"'
+rm -f "$T/st.ipinfo"
+check "без запасного proxy-use backup — ошибка" \
+  'cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1; ! ctl proxy-use backup >/dev/null 2>&1'
+clear_events
+ctl stop >/dev/null
+touch "$T/st.down.203.0.113.10"; ctl watch >/dev/null; ctl watch >/dev/null
+check "туннель выключен — прокси не проверяется" '[ "$(kinds)" = "tunnel_off " ]'
+rm -f "$T/st.down.203.0.113.10"
+
+# ------------------------------------------------------------------ другой VPN, запуск
+section "другой VPN"
+clear_events
+echo utun5 > "$T/st.egress"; ctl watch >/dev/null; ctl watch >/dev/null
+check "появился другой VPN — одно событие" '[ "$(kinds)" = "other_vpn " ]'
+check "start при другом VPN — отказ" '! ctl start >/dev/null 2>&1'
+rm -f "$T/st.egress"; ctl watch >/dev/null
+check "другой VPN выключен" '[ "$(last_kinds 1)" = other_vpn_gone ]'
+
+# ------------------------------------------------------------------ журналы
+section "журналы: права, обрезка, logs"
+head -c 3000000 /dev/zero | tr '\0' 'a' | fold -w 99 > "$D/sing-box.log"; chmod 644 "$D/sing-box.log"
+ctl watch >/dev/null
+check "sing-box.log обрезан до 1 МБ" '[ "$(stat -f %z "$D/sing-box.log" 2>/dev/null || stat -c %s "$D/sing-box.log")" -le 1048576 ]'
+check "sing-box.log только для root" '[ "$(stat -f %Lp "$D/sing-box.log" 2>/dev/null || stat -c %a "$D/sing-box.log")" = 600 ]'
+check "events.log только для root" '[ "$(stat -f %Lp "$D/events.log" 2>/dev/null || stat -c %a "$D/events.log")" = 600 ]'
+check "logs events — JSON по строке" 'ctl logs events | jq -e . >/dev/null'
+check "logs неизвестное — ошибка" '! ctl logs nope >/dev/null 2>&1'
+ctl logs clear
+check "logs clear очищает" '[ ! -s "$D/events.log" ] && [ ! -s "$D/sing-box.log" ]'
+
+printf '\nпройдено: %d, провалено: %d\n' "$PASS" "$FAIL"
+[ "$FAIL" -eq 0 ]

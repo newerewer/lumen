@@ -58,6 +58,10 @@ struct TunnelSettings: Codable, Equatable {
     var extra_process_paths: [String] = []
     var direct_domains: [String] = []
     var exclude_addresses: [String] = []
+    /// Запасной прокси: на него служба переключается, если основной не отвечает.
+    var backup_proxy: ProxySettings?
+    /// false — не узнавать IP и страну выхода (по умолчанию узнаём).
+    var exit_check: Bool?
 
     static var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -97,6 +101,15 @@ struct KillSwitchState: Codable, Equatable {
     var isWanted: Bool { wanted ?? true }
 }
 
+/// IP и страна выхода, как их видят сайты (служба узнаёт через сам прокси).
+struct ExitInfo: Codable, Equatable {
+    var ip: String
+    var country: String
+    var city: String
+    var org: String
+    var t: Double
+}
+
 struct CoreStatus: Codable, Equatable {
     var running: Bool
     var tun_up: Bool
@@ -106,6 +119,13 @@ struct CoreStatus: Codable, Equatable {
     var egress_if: String
     var other_vpn_if: String
     var killswitch: KillSwitchState
+    // Старое ядро этих полей не присылает.
+    var proxy_active: String?
+    var has_backup: Bool?
+    var proxy_state: String?
+    var exit: ExitInfo?
+
+    var onBackup: Bool { proxy_active == "backup" }
 }
 
 // MARK: - Вызов ctl

@@ -107,6 +107,13 @@ enum Diagnostics {
         async let direct = directItem(status, coreInstalled: coreInstalled)
         var items = [await proxy, tunnelItem(status, coreInstalled: coreInstalled), await anthropic,
                      killSwitchItem(status, coreInstalled: coreInstalled), await direct]
+        if let s = status, s.tun_up {
+            items.append(exitItem(s, checkOn: settings.exit_check != false))
+            if s.onBackup {
+                items.append(DiagItem(id: "backup", tone: .warn, title: "Работает запасной прокси",
+                                      detail: "Основной не отвечал. Lumen вернётся на него сам, когда он оживёт"))
+            }
+        }
         if let s = status, !s.other_vpn_if.isEmpty {
             items.append(DiagItem(id: "vpn", tone: .warn, title: "Трафик держит другой VPN (\(s.other_vpn_if))",
                                   detail: "Lumen его не трогает. Пока он включён, туннель Lumen не поднимется"))
@@ -125,6 +132,19 @@ enum Diagnostics {
                             detail: addr + (r.millis.map { " · \($0) мс" } ?? ""))
         }
         return DiagItem(id: "proxy", tone: .bad, title: "Прокси не отвечает", detail: "\(addr): \(r.message)")
+    }
+
+    static func exitItem(_ s: CoreStatus, checkOn: Bool) -> DiagItem {
+        guard checkOn else {
+            return DiagItem(id: "exit", tone: .idle, title: "IP выхода не проверяется", detail: "Включается в «Настройках»")
+        }
+        guard let e = s.exit else {
+            return DiagItem(id: "exit", tone: .warn, title: "IP выхода узнать не удалось",
+                            detail: "Сервис ipinfo.io не ответил через прокси")
+        }
+        var detail = [e.city, e.org].filter { !$0.isEmpty }.joined(separator: " · ")
+        detail += (detail.isEmpty ? "" : " · ") + "проверено " + Fmt.relative(Date(timeIntervalSince1970: e.t))
+        return DiagItem(id: "exit", tone: .ok, title: "Anthropic видит " + Country.label(e), detail: detail)
     }
 
     static func tunnelItem(_ s: CoreStatus?, coreInstalled: Bool) -> DiagItem {
