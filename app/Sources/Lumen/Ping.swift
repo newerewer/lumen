@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// Пинг для «Обзора»: два числа, медиана из трёх замеров.
-///   до прокси  — время TCP-соединения с прокси-сервером;
+///   до прокси  — время TCP-соединения с прокси-сервером (у Hysteria2 — нет: он по UDP);
 ///   до Claude  — время, за которое прокси открывает соединение с api.anthropic.com:443
 ///                (TCP + рукопожатие SOCKS5 / HTTP CONNECT — то же, что делает проверка прокси).
 /// Ничего, кроме этого, не отправляется: к Anthropic идёт только CONNECT через прокси, без данных.
@@ -22,6 +22,16 @@ enum Ping {
     static func measure(_ p: ProxySettings, rounds: Int = 3) async -> PingResult {
         guard !p.server.isEmpty, let port = NWEndpoint.Port(rawValue: UInt16(clamping: p.port)) else {
             return PingResult(error: "Прокси не указан", at: Date())
+        }
+        if !p.type.isManual {
+            // Hysteria2 идёт по UDP — TCP до сервера не показателен.
+            var tcp: [Int] = []
+            if p.type != .hysteria2 {
+                for _ in 0..<rounds { if let ms = await tcpConnect(host: p.server, port: port) { tcp.append(ms) } }
+            }
+            let r = await ProxyProbe.checkViaCore(p, rounds: rounds)
+            return PingResult(proxyMs: median(tcp), claudeMs: r.ok ? r.millis : nil,
+                              error: r.ok ? nil : r.message, at: Date())
         }
         var tcp: [Int] = [], full: [Int] = []
         var lastError: String?

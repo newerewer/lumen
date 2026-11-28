@@ -83,12 +83,20 @@
   <div class="faq-group" data-group>
     <h2>🌐 Прокси</h2>
     <details data-t="proxy" id="q4"><summary>Какой прокси подходит?</summary><div>
-      <p>Любой <b>SOCKS5</b> или <b>HTTP</b> в нужной вам стране — с логином и паролем или без. Тип берётся из схемы
-        <code>socks5://</code> / <code>http://</code>, а без схемы — из переключателя «Тип прокси». Строку
-        <code>https://…</code> Lumen считает HTTP-прокси.</p></div></details>
+      <p><b>SOCKS5</b> или <b>HTTP</b> в нужной вам стране — с логином и паролем или без. Или сервер <b>VLESS</b>
+        (Reality, Vision), <b>Trojan</b>, <b>Shadowsocks-2022</b>, <b>Hysteria2</b>, <b>AnyTLS</b> — ссылкой или
+        <b>подпиской</b> провайдера. Там, где режут VPN (Россия, Китай), SOCKS5 и HTTP видны DPI — лучше VLESS + Reality.
+        Не поддерживаются XHTTP (его нет в sing-box), VLESS Encryption, VMess и плагины Shadowsocks — Lumen скажет об этом сразу.</p></div></details>
+    <details data-t="proxy" id="q29"><summary>Как работает подписка?</summary><div>
+      <p>Вставьте https-ссылку подписки на вкладке «Прокси» — Lumen покажет серверы, трафик и срок, выберите сервер.
+        Раз в 12 часов (или как задал провайдер) и сразу, если сервер перестал отвечать, Lumen обновляет подписку и
+        подхватывает новый адрес выбранного сервера. На другой сервер сам не переключается — это сменило бы IP.
+        Нужна обычная подписка (base64, «для v2rayN»), форматы Clash и sing-box не подходят.</p></div></details>
     <details data-t="proxy" id="q5"><summary>В каком формате вставлять строку прокси?</summary><div>
       <div class="table"><table>
         <tr><th>Формат</th><th>Пример</th></tr>
+        <tr><td><code>vless://</code>, <code>trojan://</code>, <code>ss://</code>, <code>hy2://</code>, <code>anytls://</code></td><td>ссылка от панели или провайдера целиком</td></tr>
+        <tr><td><code>https://…</code> с путём</td><td>подписка провайдера</td></tr>
         <tr><td><code>socks5://логин:пароль@хост:порт</code></td><td><code>socks5://user:pass@203.0.113.10:1080</code></td></tr>
         <tr><td><code>http://логин:пароль@хост:порт</code></td><td><code>http://user:pass@203.0.113.10:8080</code></td></tr>
         <tr><td><code>логин:пароль@хост:порт</code></td><td><code>user:pass@203.0.113.10:1080</code></td></tr>

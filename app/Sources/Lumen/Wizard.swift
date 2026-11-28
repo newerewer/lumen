@@ -209,50 +209,57 @@ struct WizardProxyStep: View {
     @State private var checking = false
     @State private var checkTask: Task<Void, Never>?
     @State private var proxyType: ProxyType = .socks5
+    /// Вставили подписку: выбранный из неё сервер.
+    @State private var subNode: String?
 
-    /// Тип из схемы строки (socks5://, http://, https://) главнее переключателя.
-    private var schemeType: ProxyType? {
-        guard let r = input.range(of: "://") else { return nil }
-        return ProxyParser.parse(String(input[..<r.upperBound]) + "x:1")?.type
+    private var trimmed: String { input.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isSubscription: Bool { Subscription.looksLikeSubscription(trimmed) }
+    private var subData: SubscriptionData? { store.subscription.flatMap { $0.url == trimmed ? $0 : nil } }
+    /// Есть схема (socks5://, vless://…) — тип из неё главнее переключателя.
+    private var hasScheme: Bool { trimmed.contains("://") }
+    private var parsed: ProxySettings? {
+        if isSubscription { return subData?.node(named: subNode)?.proxy }
+        return ProxyParser.parse(input, defaultType: proxyType)
     }
-    private var parsed: ProxySettings? { ProxyParser.parse(input, defaultType: proxyType) }
-    private var hasInput: Bool { !input.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var problem: String? {
+        guard hasInput, !isSubscription else { return nil }
+        if case .failure(let e) = ProxyParser.parseOrExplain(input, defaultType: proxyType) { return e.message }
+        return nil
+    }
+    private var hasInput: Bool { !trimmed.isEmpty }
 
     var body: some View {
         WizardStepFrame {
-            WizardTitle(title: "Вставьте прокси",
-                        sub: "SOCKS5 или HTTP от продавца — строкой целиком, в любом из обычных форматов. Дальше всё настроится само.")
-            InputField("1.2.3.4:1080:логин:пароль", text: $input)
+            WizardTitle(title: "Вставьте прокси или подписку",
+                        sub: "Ссылку на сервер (vless://, trojan://, ss://, hysteria2://, anytls://), SOCKS5 или HTTP строкой в любом из обычных форматов, либо https-ссылку подписки. Дальше всё настроится само.")
+            InputField("vless://…, 1.2.3.4:1080:логин:пароль или https://подписка", text: $input)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14, design: .monospaced))
                 .foregroundStyle(Palette.fg)
                 .padding(.horizontal, 16).padding(.vertical, 12)
                 .background(Palette.fieldOnBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(hasInput && parsed == nil ? Palette.warn.opacity(0.7) : Palette.fieldBorder, lineWidth: 1.2))
+                    .strokeBorder(problem != nil ? Palette.warn.opacity(0.7) : Palette.fieldBorder, lineWidth: 1.2))
                 .padding(.top, 20)
                 .onSubmit(submit)
                 .onChange(of: input) { _, _ in
-                    if let t = schemeType { proxyType = t }
-                    scheduleCheck()
+                    subNode = nil
+                    if isSubscription { loadSubscription() } else { scheduleCheck() }
                 }
 
-            HStack(spacing: 12) {
-                Text("Тип прокси").font(.system(size: 13)).foregroundStyle(Palette.silverDim)
-                ProxyTypePicker(selection: $proxyType)
-                    .disabled(schemeType != nil)
-                    .opacity(schemeType != nil ? 0.6 : 1)
-                if schemeType != nil {
-                    Text("взят из строки").font(.system(size: 12)).foregroundStyle(Palette.silverFaint)
+            if !hasScheme {
+                HStack(spacing: 12) {
+                    Text("Тип прокси").font(.system(size: 13)).foregroundStyle(Palette.silverDim)
+                    ProxyTypePicker(selection: $proxyType)
                 }
+                .padding(.top, 12)
+                .onChange(of: proxyType) { _, _ in scheduleCheck() }
             }
-            .padding(.top, 12)
-            .onChange(of: proxyType) { _, _ in scheduleCheck() }
 
             Group {
                 if hasInput {
-                    if let p = parsed { parsedCard(p) } else {
-                        Text("Не получилось разобрать. Подойдёт, например, 1.2.3.4:1080:login:pass, socks5://login:pass@1.2.3.4:1080 или http://login:pass@1.2.3.4:8080")
+                    if isSubscription { subscriptionCard } else if let p = parsed { parsedCard(p) } else {
+                        Text(problem ?? "Не получилось разобрать")
                             .font(.system(size: 12)).foregroundStyle(Palette.warn)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -270,7 +277,10 @@ struct WizardProxyStep: View {
             .keyboardShortcut(.defaultAction)
         }
         .onAppear {
-            if !store.draft.proxy.server.isEmpty {
+            if let sub = store.draft.subscription, !sub.url.isEmpty {
+                input = sub.url
+                subNode = sub.selected
+            } else if !store.draft.proxy.server.isEmpty, store.draft.proxy.type.isManual {
                 let p = store.draft.proxy
                 proxyType = p.type
                 input = p.username.isEmpty ? "\(p.server):\(p.port)" : "\(p.server):\(p.port):\(p.username):\(p.password)"
@@ -278,8 +288,55 @@ struct WizardProxyStep: View {
         }
     }
 
+    @ViewBuilder private var subscriptionCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if store.subscriptionBusy {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.mini)
+                    Text("Загружаю подписку…").font(.system(size: 12)).foregroundStyle(Palette.silverDim)
+                }
+            } else if let d = subData {
+                HStack(spacing: 10) {
+                    Text("Сервер").font(.system(size: 12)).foregroundStyle(Palette.silverFaint)
+                    Picker("", selection: Binding(get: { subNode ?? "" }, set: { subNode = $0; scheduleCheck() })) {
+                        Text("Выберите сервер").tag("")
+                        ForEach(d.usable) { n in Text(n.name).tag(n.name) }
+                    }
+                    .labelsHidden().frame(maxWidth: 320)
+                    Spacer()
+                    Text("серверов: \(d.usable.count)").font(.system(size: 12)).foregroundStyle(Palette.silverFaint)
+                }
+                if let p = parsed { parsedCard(p) }
+            } else {
+                Text(store.subscriptionError ?? "Подписка не загрузилась")
+                    .font(.system(size: 12)).foregroundStyle(Palette.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func loadSubscription() {
+        checkTask?.cancel()
+        check = nil
+        let url = trimmed
+        Task {
+            await store.refreshSubscription(url)
+            if let d = subData, d.usable.count >= 1, subNode == nil {
+                subNode = d.usable.first?.name
+                scheduleCheck()
+            }
+        }
+    }
+
     private func parsedCard(_ p: ProxySettings) -> some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !p.type.isManual {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
+                    GridRow { label("Протокол"); value(p.summary) }
+                    GridRow { label("Сервер"); value(p.endpoint) }
+                    if let n = p.name { GridRow { label("Имя"); value(n) } }
+                }
+            } else {
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
                 GridRow {
                     label("Тип"); value(p.type.title)
@@ -298,15 +355,16 @@ struct WizardProxyStep: View {
                     } else { value("····") }
                 }
             }
+            }
             Rectangle().fill(Palette.border.opacity(0.6)).frame(height: 1)
             HStack(spacing: 8) {
                 if checking {
                     ProgressView().controlSize(.mini)
-                    Text("Проверяю, отвечает ли прокси…").font(.system(size: 12)).foregroundStyle(Palette.silverDim)
+                    Text("Проверяю, отвечает ли сервер…").font(.system(size: 12)).foregroundStyle(Palette.silverDim)
                 } else if let c = check {
                     Image(systemName: c.ok ? "checkmark.circle" : "exclamationmark.circle")
                         .foregroundStyle(c.ok ? Palette.ok : Palette.warn)
-                    Text(c.ok ? "Прокси отвечает, Anthropic доступен" : c.message)
+                    Text(c.ok ? "Сервер отвечает, Anthropic доступен" : c.message)
                         .font(.system(size: 12)).foregroundStyle(c.ok ? Palette.silver : Palette.warn)
                     if let ms = c.millis {
                         Text("· \(ms) мс").font(.system(size: 12).monospacedDigit()).foregroundStyle(Palette.silverFaint)
@@ -347,6 +405,7 @@ struct WizardProxyStep: View {
         guard let p = parsed else { return }
         checkTask?.cancel()
         store.draft.proxy = p
+        store.draft.subscription = isSubscription ? SubscriptionSettings(url: trimmed, selected: subNode) : nil
         next()
     }
 }

@@ -4,22 +4,49 @@ import ServiceManagement
 
 // MARK: - Настройки (тот же формат, что читает core/render.jq)
 
-/// Тип прокси: SOCKS5 или HTTP. «HTTPS-прокси» у продавцов — это обычный HTTP-прокси,
-/// через который открываются https-сайты (метод CONNECT), поэтому https:// читается как HTTP.
+/// Тип прокси. SOCKS5 и HTTP вводятся руками; остальные приходят ссылкой (vless://, trojan://,
+/// ss://, hysteria2://, anytls://) или из подписки. «HTTPS-прокси» у продавцов — это обычный
+/// HTTP-прокси (метод CONNECT), поэтому https:// читается как HTTP.
 enum ProxyType: String, Codable, CaseIterable, Identifiable {
-    case socks5, http
+    case socks5, http, vless, trojan, shadowsocks, hysteria2, anytls
     var id: String { rawValue }
+    /// Простые прокси: их форма — адрес, порт, логин и пароль.
+    static let manual: [ProxyType] = [.socks5, .http]
+    var isManual: Bool { self == .socks5 || self == .http }
     var title: String {
         switch self {
         case .socks5: "SOCKS5"
         case .http: "HTTP"
+        case .vless: "VLESS"
+        case .trojan: "Trojan"
+        case .shadowsocks: "Shadowsocks"
+        case .hysteria2: "Hysteria2"
+        case .anytls: "AnyTLS"
         }
     }
 
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self).lowercased()
-        self = raw.hasPrefix("http") ? .http : .socks5
+        if let t = ProxyType(rawValue: raw) { self = t } else { self = raw.hasPrefix("http") ? .http : .socks5 }
     }
+}
+
+/// TLS для VLESS, Trojan, Hysteria2, AnyTLS. Есть блок — TLS включён; ключ Reality — это Reality.
+struct ProxyTLS: Codable, Equatable {
+    var server_name: String?
+    var insecure: Bool?
+    var alpn: [String]?
+    var fingerprint: String?
+    var reality_public_key: String?
+    var reality_short_id: String?
+}
+
+/// Транспорт VLESS/Trojan: ws, grpc, http, httpupgrade. Нет блока — обычный TCP.
+struct ProxyTransport: Codable, Equatable {
+    var type: String
+    var path: String?
+    var host: String?
+    var service_name: String?
 }
 
 struct ProxySettings: Codable, Equatable {
@@ -27,7 +54,16 @@ struct ProxySettings: Codable, Equatable {
     var server: String = ""
     var port: Int = 1080
     var username: String = ""
+    /// SOCKS5/HTTP — пароль входа; Trojan, Shadowsocks, Hysteria2, AnyTLS — пароль сервера.
     var password: String = ""
+    var uuid: String?
+    var flow: String?
+    var method: String?
+    var obfs_password: String?
+    var tls: ProxyTLS?
+    var transport: ProxyTransport?
+    /// Имя сервера из ссылки или подписки (после #).
+    var name: String?
 
     init(type: ProxyType = .socks5, server: String = "", port: Int = 1080, username: String = "", password: String = "") {
         self.type = type; self.server = server; self.port = port; self.username = username; self.password = password
@@ -41,7 +77,39 @@ struct ProxySettings: Codable, Equatable {
         port = try c.decodeIfPresent(Int.self, forKey: .port) ?? 1080
         username = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
         password = try c.decodeIfPresent(String.self, forKey: .password) ?? ""
+        uuid = try c.decodeIfPresent(String.self, forKey: .uuid)
+        flow = try c.decodeIfPresent(String.self, forKey: .flow)
+        method = try c.decodeIfPresent(String.self, forKey: .method)
+        obfs_password = try c.decodeIfPresent(String.self, forKey: .obfs_password)
+        tls = try c.decodeIfPresent(ProxyTLS.self, forKey: .tls)
+        transport = try c.decodeIfPresent(ProxyTransport.self, forKey: .transport)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
     }
+
+    var endpoint: String { (server.contains(":") ? "[\(server)]" : server) + ":\(port)" }
+
+    /// «VLESS · Reality · Vision», «Trojan · TLS · WebSocket», «SOCKS5».
+    var summary: String {
+        var parts = [type.title]
+        if let t = tls {
+            parts.append((t.reality_public_key ?? "").isEmpty ? "TLS" : "Reality")
+        }
+        if flow == "xtls-rprx-vision" { parts.append("Vision") }
+        if let tr = transport {
+            parts.append(["ws": "WebSocket", "grpc": "gRPC", "http": "HTTP/2", "httpupgrade": "HTTPUpgrade"][tr.type] ?? tr.type)
+        }
+        if type == .shadowsocks, let m = method { parts.append(m) }
+        if type == .hysteria2, !(obfs_password ?? "").isEmpty { parts.append("obfs") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Подписка: ссылка у провайдера, выбранный сервер (по имени) и автообновление.
+/// Ядро это поле не читает — список серверов и обновление живут в приложении.
+struct SubscriptionSettings: Codable, Equatable {
+    var url: String
+    var selected: String?
+    var auto_update: Bool?
 }
 
 struct AppToggles: Codable, Equatable {
@@ -60,6 +128,8 @@ struct TunnelSettings: Codable, Equatable {
     var exclude_addresses: [String] = []
     /// false — не узнавать IP и страну выхода (по умолчанию узнаём).
     var exit_check: Bool?
+    /// Прокси из подписки: откуда и какой сервер выбран.
+    var subscription: SubscriptionSettings?
 
     static var directory: URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -151,7 +221,7 @@ enum Core {
 
     struct Output { var status: Int32; var stdout: String; var stderr: String }
 
-    static func run(_ launchPath: String, _ args: [String], env: [String: String]? = nil) async -> Output {
+    static func run(_ launchPath: String, _ args: [String], env: [String: String]? = nil, input: Data? = nil) async -> Output {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let p = Process()
@@ -161,10 +231,15 @@ enum Core {
                 let out = Pipe(), err = Pipe()
                 p.standardOutput = out
                 p.standardError = err
-                p.standardInput = FileHandle.nullDevice
+                let inPipe = input.map { _ in Pipe() }
+                if let inPipe { p.standardInput = inPipe } else { p.standardInput = FileHandle.nullDevice }
                 do { try p.run() } catch {
                     cont.resume(returning: Output(status: -1, stdout: "", stderr: error.localizedDescription))
                     return
+                }
+                if let inPipe, let input {
+                    inPipe.fileHandleForWriting.write(input)
+                    try? inPipe.fileHandleForWriting.close()
                 }
                 let o = out.fileHandleForReading.readDataToEndOfFile()
                 let e = err.fileHandleForReading.readDataToEndOfFile()
@@ -174,6 +249,21 @@ enum Core {
                                               stderr: String(decoding: e, as: UTF8.self)))
             }
         }
+    }
+
+    /// Проверка прокси, который приложение само не умеет (VLESS и т. п.): ctl из приложения без root
+    /// поднимает временный sing-box и N раз запрашивает api.anthropic.com через черновик настроек.
+    static func proxyTest(_ settings: TunnelSettings, rounds: Int = 1) async -> (ok: Bool, ms: [Int], error: String?) {
+        guard let core = bundledCore, let data = try? JSONEncoder().encode(settings) else {
+            return (false, [], "В приложении нет файлов ядра (Resources/core)")
+        }
+        let r = await run("/bin/bash", [core.appendingPathComponent("ctl").path, "proxy-test", String(rounds)], input: data)
+        struct Out: Decodable { var ok: Bool; var ms: [Int]; var error: String? }
+        guard let o = try? JSONDecoder().decode(Out.self, from: Data(r.stdout.utf8)) else {
+            let msg = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (false, [], msg.isEmpty ? "Проверка не удалась" : msg)
+        }
+        return (o.ok, o.ms, o.error)
     }
 
     /// Проверка текущего IP без прокси: ctl из самого приложения, без root и без установленного ядра.
@@ -335,8 +425,29 @@ enum ProxyParser {
     /// socks5://, http://, https:// (= HTTP) — или без схемы: user:pass@host:port, host:port:user:pass, host:port.
     /// Без схемы тип берётся из defaultType (то, что выбрано в интерфейсе).
     static func parse(_ raw: String, defaultType: ProxyType = .socks5) -> ProxySettings? {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        var type = defaultType
+        try? parseOrExplain(raw, defaultType: defaultType).get()
+    }
+
+    /// То же, но с причиной, почему строка не подошла (её видит пользователь).
+    static func parseOrExplain(_ raw: String, defaultType: ProxyType = .socks5) -> Result<ProxySettings, ProxyLink.Problem> {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let r = s.range(of: "://"), ProxyLink.schemes.contains(s[..<r.lowerBound].lowercased()) {
+            return ProxyLink.parse(s)
+        }
+        guard let p = parseSimple(s, defaultType: defaultType) else {
+            if let r = s.range(of: "://") {
+                let scheme = s[..<r.lowerBound].lowercased()
+                if scheme == "vmess" { return .failure(.init("VMess пока не поддерживается — нужен VLESS, Trojan, Shadowsocks, Hysteria2 или AnyTLS")) }
+                return .failure(.init("Неизвестный тип ссылки «\(scheme)://»"))
+            }
+            return .failure(.init("Не похоже на прокси. Примеры: socks5://логин:пароль@хост:порт, vless://…"))
+        }
+        return .success(p)
+    }
+
+    private static func parseSimple(_ raw: String, defaultType: ProxyType) -> ProxySettings? {
+        var s = raw
+        var type = defaultType.isManual ? defaultType : .socks5
         if let r = s.range(of: "://") {
             switch s[..<r.lowerBound].lowercased() {
             case "socks5", "socks5h", "socks": type = .socks5
@@ -366,7 +477,7 @@ enum ProxyParser {
         return p
     }
 
-    private static func hostPort(_ s: String) -> (String, Int)? {
+    static func hostPort(_ s: String) -> (String, Int)? {
         guard let colon = s.lastIndex(of: ":"), let port = Int(s[s.index(after: colon)...]),
               (1...65535).contains(port) else { return nil }
         let host = String(s[..<colon]).trimmingCharacters(in: CharacterSet(charactersIn: "[]"))

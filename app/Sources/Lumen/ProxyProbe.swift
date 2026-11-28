@@ -17,7 +17,19 @@ enum ProxyProbe {
         switch p.type {
         case .socks5: return await checkSocks(p, port: port)
         case .http: return await checkHTTP(p, port: port)
+        default: return await checkViaCore(p)
         }
+    }
+
+    /// VLESS, Trojan, Shadowsocks, Hysteria2, AnyTLS: приложение их не умеет — проверяет ядро
+    /// (временный sing-box без root, запрос к api.anthropic.com через сервер).
+    static func checkViaCore(_ p: ProxySettings, rounds: Int = 1) async -> Result {
+        var s = TunnelSettings()
+        s.proxy = p
+        let r = await Core.proxyTest(s, rounds: rounds)
+        guard r.ok, !r.ms.isEmpty else { return Result(ok: false, message: r.error ?? "Сервер не отвечает", millis: nil) }
+        let sorted = r.ms.sorted()
+        return Result(ok: true, message: "Сервер работает, api.anthropic.com доступен", millis: sorted[sorted.count / 2])
     }
 
     /// HTTP-прокси: CONNECT api.anthropic.com:443, при логине — Proxy-Authorization: Basic.

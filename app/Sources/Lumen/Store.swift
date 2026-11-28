@@ -85,6 +85,12 @@ final class Store {
     var traffic = Traffic()
     @ObservationIgnored private var meter = TrafficMeter()
 
+    /// Подписка: последний скачанный список серверов (кэш в subscription.json).
+    var subscription: SubscriptionData?
+    var subscriptionBusy = false
+    var subscriptionError: String?
+    @ObservationIgnored private var lastSubscriptionAttempt: Date?
+
     /// Последний замер пинга.
     var ping: PingResult?
     var pinging = false
@@ -102,6 +108,7 @@ final class Store {
         let initial = loaded ?? TunnelSettings()
         saved = initial
         draft = initial
+        subscription = Subscription.loadCache()
         showWizard = !UserDefaults.standard.bool(forKey: "wizardDone")
     }
 
@@ -145,6 +152,7 @@ final class Store {
             while !Task.isCancelled {
                 await self?.refresh()
                 await self?.autoConnectTick()
+                await self?.subscriptionTick()
                 await self?.pollEvents()
                 try? await Task.sleep(for: .seconds(3))
             }
@@ -171,6 +179,56 @@ final class Store {
         } catch {
             statusError = error.localizedDescription
         }
+    }
+
+    // MARK: подписка
+
+    /// Скачать подписку. Ручное обновление только показывает новый список; автоматическое ещё и
+    /// подхватывает новые параметры выбранного сервера (тот же сервер по имени — новый адрес или ключ).
+    func refreshSubscription(_ url: String, auto: Bool = false) async {
+        guard !subscriptionBusy else { return }
+        subscriptionBusy = true
+        lastSubscriptionAttempt = Date()
+        defer { subscriptionBusy = false }
+        do {
+            let d = try await Subscription.fetch(url)
+            subscription = d
+            subscriptionError = nil
+            Subscription.saveCache(d)
+            if auto { adoptSubscriptionUpdate(d) }
+        } catch {
+            subscriptionError = error.localizedDescription
+            if auto { log("warn", "subscription_failed", "Подписка не обновилась: \(error.localizedDescription)") }
+        }
+    }
+
+    /// Выбранный сервер в новой версии подписки отличается — сохраняем. Прокси сейчас не отвечает —
+    /// переподключаемся сразу (старый сервер, видимо, заблокировали); иначе — по кнопке «Переподключить».
+    private func adoptSubscriptionUpdate(_ d: SubscriptionData) {
+        guard let sub = saved.subscription, sub.url == d.url else { return }
+        guard let node = d.node(named: sub.selected), let fresh = node.proxy else {
+            log("warn", "subscription_server_gone", "В подписке больше нет сервера «\(sub.selected ?? "?")» — выберите другой во вкладке «Прокси»")
+            return
+        }
+        guard fresh != saved.proxy else { return }
+        let editing = draft.proxy != saved.proxy
+        let down = status?.proxy_state == "bad"
+        commit(immediate: down) { $0.proxy = fresh }
+        if editing { draft.proxy = fresh }
+        log("info", "subscription_server_updated",
+            "Подписка обновила сервер «\(node.name)»" + (down ? " — переподключаюсь" : " — переподключите туннель, когда удобно"))
+    }
+
+    /// Раз в N часов (по умолчанию 12) и сразу, если прокси из подписки перестал отвечать (не чаще раза в 10 минут).
+    private func subscriptionTick() async {
+        guard !snapshotMode, hasSettings, let sub = saved.subscription, sub.auto_update != false else { return }
+        let now = Date()
+        if let last = lastSubscriptionAttempt, now.timeIntervalSince(last) < 600 { return }
+        let hours = Double(subscription?.updateHours ?? 12)
+        let stale = subscription.map { $0.url != sub.url || now.timeIntervalSince($0.fetched) > hours * 3600 } ?? true
+        let down = status?.proxy_state == "bad"
+        guard stale || down else { return }
+        await refreshSubscription(sub.url, auto: true)
     }
 
     /// Автовключение туннеля: при запуске Lumen и дальше, пока он не поднимется (раз в 30 с), —
@@ -653,16 +711,18 @@ final class Store {
     // MARK: мгновенное применение (маршруты, проверка IP)
 
     private var commitGen = 0
+    private var commitImmediate = false
     private var commitTask: Task<Void, Never>?
 
     /// Изменение применяется сразу, без кнопки «Сохранить». Неподтверждённая правка прокси
     /// (черновик на вкладке «Прокси») при этом не сохраняется. Если новые маршруты требуют
     /// перезапуска работающего туннеля, ядро его не трогает (`apply --defer`), а «Обзор»
     /// и «Маршруты» показывают «нужно переподключить».
-    func commit(_ change: (inout TunnelSettings) -> Void) {
+    func commit(immediate: Bool = false, _ change: (inout TunnelSettings) -> Void) {
         change(&draft)
         change(&saved)
         guard hasSettings, !snapshotMode else { return }
+        if immediate { commitImmediate = true }
         commitGen += 1
         let gen = commitGen
         let prev = commitTask
@@ -680,7 +740,8 @@ final class Store {
             try s.save()
             try await Core.setTerminalEnv(s.apps.terminal, directDomains: s.direct_domains)
             if Core.isInstalled, await Core.canControl() {
-                _ = try await Core.ctl("apply", "--defer")
+                if commitImmediate { commitImmediate = false; _ = try await Core.ctl("apply") }
+                else { _ = try await Core.ctl("apply", "--defer") }
             }
         } catch {
             self.error = "Не удалось применить: \(error.localizedDescription)"

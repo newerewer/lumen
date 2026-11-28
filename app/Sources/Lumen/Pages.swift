@@ -163,7 +163,8 @@ struct OverviewPage: View {
 
     private var proxyValue: String {
         guard !store.saved.proxy.server.isEmpty else { return "не указан" }
-        var v = store.saved.proxy.type.title + " · " + store.saved.proxy.server + ":" + String(store.saved.proxy.port)
+        let p = store.saved.proxy
+        var v = p.type.isManual ? p.type.title + " · " + p.endpoint : (p.name ?? p.endpoint) + " · " + p.type.title
         if let ms = store.lastProbe?.millis { v += "  ·  \(ms) мс" }
         return v
     }

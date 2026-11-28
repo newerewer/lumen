@@ -18,6 +18,9 @@
 #   ctl proxy-check     сейчас проверить прокси и IP выхода (иначе служба делает это сама)
 #   ctl ip-check        оценить репутацию IP выхода (claude.ai, proxycheck.io, ip-api.com — через прокси);
 #                       только по кнопке, туннель для этого не нужен: curl идёт прямо в прокси
+#   ctl proxy-test [N]  проверить прокси из настроек на stdin (черновик, ничего не сохраняет):
+#                       N раз (до 5) запросить api.anthropic.com через него. Root не нужен —
+#                       так приложение проверяет VLESS и прочие протоколы, которые само не умеет
 #   ctl ip-check-direct оценить текущий IP без прокси (когда прокси не указан). Root не нужен:
 #                       ничего не пишет, только печатает JSON. claude.ai не спрашиваем — Anthropic
 #                       не должен видеть настоящий IP
@@ -66,7 +69,7 @@ API_SECRET="$DATA/api.secret"  # секрет Clash API: только root
 ANTH_IPS="160.79.104.0/21 153.61.208.0/20 153.61.224.0/22 2607:6bc0::/48"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
-[ "$(id -u)" -eq 0 ] || [ "${1:-}" = ip-check-direct ] || die "ctl должен выполняться от root (через sudo)"
+[ "$(id -u)" -eq 0 ] || [ "${1:-}" = ip-check-direct ] || [ "${1:-}" = proxy-test ] || die "ctl должен выполняться от root (через sudo)"
 
 jq_() { HOME=/var/empty /usr/bin/jq "$@"; }
 json_str() { jq_ -Rn --arg s "$1" '$s'; }
@@ -140,6 +143,59 @@ api_stats() {
 
 # ---------------------------------------------------------------- прокси: проверка
 
+# ------------------------------------------------ временный sing-box для проверок
+# curl говорит только на SOCKS5 и HTTP. Для VLESS, Trojan, Shadowsocks, Hysteria2 и AnyTLS
+# проверки идут через отдельный sing-box: локальный вход на 127.0.0.1 со случайным паролем
+# и тот же выход «proxy», что у туннеля. Он живёт, пока работает эта команда ctl; состояние —
+# в каталоге с PID главного процесса (подоболочки $(…) видят тот же $$), выход гасит его всегда.
+if [ "$(id -u)" -eq 0 ]; then BOX_BASE="$DATA"; BOX_SB="$SINGBOX"
+else BOX_BASE="${TMPDIR:-/tmp}"; BOX_SB="$(cd "$(dirname "$0")" && pwd)/sing-box"; fi
+BOX_PORT="" BOX_PASS=""
+box_dir() { printf '%s/lumen-box.%s' "${BOX_BASE%/}" "$$"; }
+proxy_kind() { jq_ -r '[.outbounds[] | select(.tag == "proxy") | .type][0] // ""' "$1" 2>/dev/null; }
+box_stop() {
+  local d; d="$(box_dir)"
+  [ -d "$d" ] || return 0
+  [ ! -s "$d/pid" ] || kill "$(cat "$d/pid")" 2>/dev/null
+  rm -rf "$d"
+}
+trap box_stop EXIT
+box_start() {
+  local cfg=$1 d i n pid
+  d="$(box_dir)"
+  if [ -s "$d/pid" ] && [ "$(cat "$d/for" 2>/dev/null)" = "$cfg" ] && kill -0 "$(cat "$d/pid")" 2>/dev/null; then
+    BOX_PORT="$(cat "$d/port")"; BOX_PASS="$(cat "$d/pass")"; return 0
+  fi
+  box_stop
+  ( umask 077; mkdir "$d" ) || return 1
+  BOX_PASS="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  for i in 1 2 3; do
+    BOX_PORT=$(( 21000 + RANDOM % 1000 ))
+    ( umask 077; jq_ --argjson port "$BOX_PORT" --arg pass "$BOX_PASS" '{
+        log: { level: "error" },
+        dns: { servers: [ { type: "local", tag: "local" } ] },
+        inbounds: [ { type: "mixed", tag: "probe-in", listen: "127.0.0.1", listen_port: $port,
+                      users: [ { username: "lumen", password: $pass } ] } ],
+        outbounds: [ (.outbounds[] | select(.tag == "proxy")), { type: "direct", tag: "direct" } ],
+        route: { final: "proxy", auto_detect_interface: true, default_domain_resolver: "local" }
+      }' "$cfg" > "$d/box.json" ) || return 1
+    # stdout/stderr — в файл: иначе $(…) ждал бы, пока sing-box закроет вывод.
+    "$BOX_SB" run -c "$d/box.json" < /dev/null > "$d/box.log" 2>&1 &
+    pid=$!
+    n=0
+    while [ $n -lt 50 ]; do
+      kill -0 "$pid" 2>/dev/null || break
+      if nc -z 127.0.0.1 "$BOX_PORT" >/dev/null 2>&1; then
+        echo "$pid" > "$d/pid"; echo "$BOX_PORT" > "$d/port"; echo "$BOX_PASS" > "$d/pass"; echo "$cfg" > "$d/for"
+        return 0
+      fi
+      sleep 0.1; n=$((n + 1))
+    done
+    kill "$pid" 2>/dev/null
+  done
+  return 1
+}
+
 # Настройки curl для выхода через прокси из конфига sing-box. Логин и пароль идут через stdin,
 # а не в аргументах: так их не видно в списке процессов.
 curl_cfg() {
@@ -153,7 +209,13 @@ curl_cfg() {
 via_proxy() {
   local cfg=$1 url=$2; shift 2
   [ -f "$cfg" ] || return 2
-  curl_cfg "$cfg" | curl -q -sS --max-time 10 -K - "$@" "$url"
+  case "$(proxy_kind "$cfg")" in
+    socks|http) curl_cfg "$cfg" | curl -q -sS --max-time 10 -K - "$@" "$url" ;;
+    *)
+      box_start "$cfg" || return 3
+      printf 'proxy = "socks5h://127.0.0.1:%s"\nproxy-user = "lumen:%s"\n' "$BOX_PORT" "$BOX_PASS" \
+        | curl -q -sS --max-time 10 -K - "$@" "$url" ;;
+  esac
 }
 
 # proxy_probe <конфиг>: «ok <мс>» или «fail <причина>». Любой HTTP-ответ Anthropic значит, что путь есть.
@@ -167,11 +229,12 @@ proxy_probe() {
   fi
   case $rc in
     2) echo "fail нет конфига прокси" ;;
+    3) echo "fail sing-box не принял настройки сервера" ;;
     5|6) echo "fail не найден адрес прокси" ;;
     7) echo "fail нет соединения с прокси" ;;
     28) echo "fail нет ответа за 10 с" ;;
     35) echo "fail не удалось установить защищённое соединение" ;;
-    56|97) echo "fail прокси отклонил соединение" ;;
+    56|97) echo "fail прокси отклонил соединение или сервер не отвечает" ;;
     *) echo "fail ошибка curl $rc" ;;
   esac
   return 1
@@ -569,6 +632,29 @@ cmd_ip_check() {
   jq_ -c . "$TRUST"
 }
 
+cmd_proxy_test() {
+  local rounds="${1:-1}" cfg err res i oks="" last=""
+  umask 077
+  case "$rounds" in [1-5]) ;; *) rounds=1 ;; esac
+  local render="$RENDER"
+  [ "$(id -u)" -eq 0 ] || render="$(cd "$(dirname "$0")" && pwd)/render.jq"
+  cfg="$(box_dir).cfg"
+  PT_CFG="$cfg"   # ловушка выхода срабатывает уже без локальных переменных функции
+  trap 'rm -f "$PT_CFG"; box_stop' EXIT
+  if ! err="$(head -c 65536 | jq_ -f "$render" --arg home /nonexistent --argjson port "$TERM_PORT" \
+                --arg data "$(dirname "$render")" 2>&1 > "$cfg")"; then
+    err="$(printf '%s' "$err" | sed -n 's/.*settings: //p' | head -1)"
+    printf '{"ok":false,"ms":[],"error":%s}\n' "$(json_str "настройки не прошли проверку${err:+: $err}")"
+    return 1
+  fi
+  for i in $(seq "$rounds"); do
+    res="$(proxy_probe "$cfg")"
+    case "$res" in ok\ *) oks="$oks${oks:+,}${res#ok }" ;; *) last="${res#fail }" ;; esac
+  done
+  if [ -n "$oks" ]; then printf '{"ok":true,"ms":[%s],"error":null}\n' "$oks"
+  else printf '{"ok":false,"ms":[],"error":%s}\n' "$(json_str "${last:-нет ответа}")"; return 1; fi
+}
+
 cmd_ip_check_direct() {
   trust_eval "" || die "не удалось проверить IP: сервисы проверки не ответили"
 }
@@ -749,5 +835,6 @@ case "${1:-}" in
   proxy-check) cmd_proxy_check ;;
   ip-check) cmd_ip_check ;;
   ip-check-direct) cmd_ip_check_direct ;;
-  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off|watch|logs|proxy-check|ip-check|ip-check-direct" ;;
+  proxy-test) cmd_proxy_test "${2:-1}" ;;
+  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off|watch|logs|proxy-check|ip-check|ip-check-direct|proxy-test" ;;
 esac

@@ -682,7 +682,7 @@ struct ProxyTypePicker: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(ProxyType.allCases) { t in
+            ForEach(ProxyType.manual) { t in
                 let on = selection == t
                 Button { selection = t } label: {
                     Text(t.title).font(.system(size: 12.5, weight: on ? .semibold : .medium))

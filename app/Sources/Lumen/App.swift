@@ -40,6 +40,7 @@ struct LumenApp: App {
             SocialExport.runIfRequested()
             ProbeCLI.runIfRequested()
             UpdateCLI.runIfRequested()
+            LinkSelfTest.runIfRequested()
             Snapshot.runIfRequested()
         }
     }

@@ -58,6 +58,10 @@ jobs:
       - name: Сборка DMG
         run: app/make-dmg.sh
 
+      - name: Самопроверка ссылок и подписок
+        # разбор vless/trojan/ss/hy2/anytls и подписок; разобранное прогоняется через render.jq и sing-box check
+        run: LUMEN_SELFTEST=links app/build/Lumen.app/Contents/MacOS/Lumen
+
       - uses: actions/upload-artifact@v4
         with:
           name: Lumen-${{ env.VERSION }}${{ env.DMG_SUFFIX }}

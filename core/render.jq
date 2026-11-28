@@ -32,17 +32,123 @@ def re_escape: gsub("(?<c>[.^$*+?()\\[\\]{}|\\\\])"; "\\\(.c)");
 def str_ok: type == "string" and (explode | all(. >= 32 and . != 127));
 
 # --- проверка входа -------------------------------------------------------
+def host_ok: type == "string" and test("^[A-Za-z0-9.:-]{1,253}$");
+def secret_ok: str_ok and length <= 512;
+def opt($k; cond; msg): if has($k) and .[$k] != null and ((.[$k] | cond) | not) then fail(msg) else . end;
+
+def proxy_types: ["socks5", "http", "vless", "trojan", "shadowsocks", "hysteria2", "anytls"];
+def ss_methods: [
+  "2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305",
+  "aes-128-gcm", "aes-192-gcm", "aes-256-gcm", "chacha20-ietf-poly1305", "xchacha20-ietf-poly1305"
+];
+def utls_fingerprints: ["chrome", "firefox", "edge", "safari", "360", "qq", "ios", "android", "random", "randomized"];
+
+def check_tls($name):
+  if . == null then . elif type != "object" then fail("\($name).tls: ожидается объект") else
+    opt("server_name"; host_ok; "\($name).tls.server_name: имя хоста")
+    | opt("insecure"; type == "boolean"; "\($name).tls.insecure: true/false")
+    | opt("alpn"; type == "array" and length <= 3 and all(IN("h2", "http/1.1", "h3")); "\($name).tls.alpn: h2, http/1.1, h3")
+    | opt("fingerprint"; IN(utls_fingerprints[]); "\($name).tls.fingerprint: chrome, firefox, safari…")
+    | opt("reality_public_key"; type == "string" and test("^[A-Za-z0-9_-]{42,44}$"); "\($name).tls.reality_public_key: ключ base64url")
+    | opt("reality_short_id"; type == "string" and test("^[0-9a-fA-F]{0,16}$"); "\($name).tls.reality_short_id: до 16 hex")
+  end;
+
+def check_transport($name):
+  if . == null then . elif type != "object" then fail("\($name).transport: ожидается объект") else
+    if (.type | IN("ws", "grpc", "http", "httpupgrade") | not)
+      then fail("\($name).transport.type: ws, grpc, http или httpupgrade") else . end
+    | opt("path"; type == "string" and test("^/[!-~]{0,255}$"); "\($name).transport.path: путь от /")
+    | opt("host"; host_ok; "\($name).transport.host: имя хоста")
+    | opt("service_name"; type == "string" and test("^[A-Za-z0-9._/-]{1,128}$"); "\($name).transport.service_name")
+  end;
+
 def check_proxy($name):
   . as $p
   | if (type != "object") then fail("\($name): ожидается объект") else . end
-  | if ($p.server | type) != "string" or ($p.server | test("^[A-Za-z0-9.:-]{1,253}$") | not)
-      then fail("\($name).server: ожидается IP или имя хоста") else . end
+  | (($p.type // "socks5")) as $t
+  | if ($t | IN(proxy_types[]) | not)
+      then fail("\($name).type: " + (proxy_types | join(", "))) else . end
+  | if ($p.server | host_ok | not) then fail("\($name).server: ожидается IP или имя хоста") else . end
   | if ($p.port | type) != "number" or $p.port != ($p.port | floor) or $p.port < 1 or $p.port > 65535
       then fail("\($name).port: ожидается число 1-65535") else . end
-  | if (($p.type // "socks5") | IN("socks5", "http") | not)
-      then fail("\($name).type: socks5 или http") else . end
-  | if ($p.username // "" | str_ok | not) or ($p.password // "" | str_ok | not)
-      then fail("\($name).username/password: строки без управляющих символов") else . end;
+  | if ($p.username // "" | secret_ok | not) or ($p.password // "" | secret_ok | not)
+      then fail("\($name).username/password: строки без управляющих символов") else . end
+  | ($p.tls | check_tls($name)) as $_
+  | ($p.transport | check_transport($name)) as $_
+  | if $t == "vless" then
+      (if ($p.uuid | type) != "string" or ($p.uuid | test("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$") | not)
+         then fail("\($name).uuid: UUID") else . end)
+      | (if ($p.flow // "") | IN("", "xtls-rprx-vision") | not then fail("\($name).flow: пусто или xtls-rprx-vision") else . end)
+      | (if ($p.tls.reality_public_key // "") != "" and ($p.transport != null)
+           then fail("\($name): Reality работает только без транспорта (tcp)") else . end)
+    elif $t == "shadowsocks" then
+      (if ($p.method // "") | IN(ss_methods[]) | not then fail("\($name).method: " + (ss_methods | join(", "))) else . end)
+      | (if ($p.password // "") == "" then fail("\($name).password: нужен пароль") else . end)
+      | (if $p.tls != null or $p.transport != null then fail("\($name): у Shadowsocks нет TLS и транспорта") else . end)
+    elif $t == "trojan" or $t == "hysteria2" or $t == "anytls" then
+      (if ($p.password // "") == "" then fail("\($name).password: нужен пароль") else . end)
+      | (if $t != "trojan" and $p.transport != null then fail("\($name): у \($t) нет транспорта") else . end)
+      | (if $t == "hysteria2" then opt("obfs_password"; secret_ok and length > 0; "\($name).obfs_password") else . end)
+    else
+      (if $p.tls != null or $p.transport != null then fail("\($name): у SOCKS5/HTTP нет TLS и транспорта") else . end)
+    end;
+
+# --- выход в прокси --------------------------------------------------------
+# tls в настройках есть — TLS включён. Reality требует uTLS; у trojan, hysteria2, anytls TLS обязателен.
+def tls_out($p; $required):
+  ($p.tls // (if $required then {} else null end)) as $t
+  | if $t == null then {} else
+      { tls: (
+          { enabled: true, server_name: ($t.server_name // $p.server) }
+          + (if $t.insecure == true then { insecure: true } else {} end)
+          + (if ($t.alpn // []) | length > 0 then { alpn: $t.alpn } else {} end)
+          + (if ($t.fingerprint // "") != "" or ($t.reality_public_key // "") != ""
+               then { utls: { enabled: true, fingerprint: ($t.fingerprint // "chrome") } } else {} end)
+          + (if ($t.reality_public_key // "") != ""
+               then { reality: { enabled: true, public_key: $t.reality_public_key, short_id: ($t.reality_short_id // "") } }
+               else {} end)
+        ) }
+    end;
+
+def transport_out($p):
+  ($p.transport) as $tr
+  | if $tr == null then {}
+    elif $tr.type == "ws" then
+      { transport: ({ type: "ws", path: ($tr.path // "/") }
+                    + (if ($tr.host // "") != "" then { headers: { Host: $tr.host } } else {} end)) }
+    elif $tr.type == "grpc" then { transport: { type: "grpc", service_name: ($tr.service_name // "") } }
+    elif $tr.type == "http" then
+      { transport: ({ type: "http", path: ($tr.path // "/") }
+                    + (if ($tr.host // "") != "" then { host: [$tr.host] } else {} end)) }
+    else
+      { transport: ({ type: "httpupgrade", path: ($tr.path // "/") }
+                    + (if ($tr.host // "") != "" then { host: $tr.host } else {} end)) }
+    end;
+
+def proxy_outbound($p):
+  ($p.type // "socks5") as $t
+  | { tag: "proxy", server: $p.server, server_port: $p.port }
+  + if $t == "socks5" then
+      { type: "socks", version: "5" }
+      + (if ($p.username // "") != "" then { username: $p.username, password: ($p.password // "") } else {} end)
+    elif $t == "http" then
+      { type: "http" }
+      + (if ($p.username // "") != "" then { username: $p.username, password: ($p.password // "") } else {} end)
+    elif $t == "vless" then
+      { type: "vless", uuid: $p.uuid, packet_encoding: "xudp" }
+      + (if ($p.flow // "") != "" then { flow: $p.flow } else {} end)
+      + tls_out($p; false) + transport_out($p)
+    elif $t == "trojan" then
+      { type: "trojan", password: $p.password } + tls_out($p; true) + transport_out($p)
+    elif $t == "shadowsocks" then
+      { type: "shadowsocks", method: $p.method, password: $p.password }
+    elif $t == "hysteria2" then
+      { type: "hysteria2", password: $p.password }
+      + (if ($p.obfs_password // "") != "" then { obfs: { type: "salamander", password: $p.obfs_password } } else {} end)
+      + tls_out($p; true)
+    else
+      { type: "anytls", password: $p.password } + tls_out($p; true)
+    end;
 
 def validate:
   ((.proxy // fail("нет блока proxy")) | check_proxy("proxy")) as $_
@@ -117,11 +223,8 @@ def app_regexes($home):
       { type: "mixed", tag: "term-in", listen: "127.0.0.1", listen_port: $port }
     ],
     outbounds: [
-      # Выход в прокси: SOCKS5 или HTTP (CONNECT).
-      ((if ($p.type // "socks5") == "socks5"
-          then { type: "socks", tag: "proxy", version: "5", server: $p.server, server_port: $p.port }
-          else { type: "http", tag: "proxy", server: $p.server, server_port: $p.port } end)
-        + (if ($p.username // "") != "" then { username: $p.username, password: ($p.password // "") } else {} end)),
+      # Выход в прокси: SOCKS5, HTTP (CONNECT), VLESS, Trojan, Shadowsocks, Hysteria2 или AnyTLS.
+      proxy_outbound($p),
       { type: "direct", tag: "direct" }
     ],
     route: {

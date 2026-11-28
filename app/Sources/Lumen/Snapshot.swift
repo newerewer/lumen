@@ -270,6 +270,34 @@ struct WindowShot: NSViewRepresentable {
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-proxy-dirty.png"))
             store.draft = store.saved
+            // Сервер по ссылке VLESS и подписка со списком серверов.
+            var vl = store.saved
+            vl.proxy = (try? ProxyParser.parseOrExplain("vless://0b7c3c5e-1111-4222-8333-123456789abc@203.0.113.7:443?security=reality&sni=www.microsoft.com&fp=chrome&pbk=jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0&sid=6ba85179e30d4fc2&flow=xtls-rprx-vision#%F0%9F%87%B3%F0%9F%87%B1%20Amsterdam").get()) ?? vl.proxy
+            store.saved = vl; store.draft = vl
+            store.page = .proxy
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-proxy-vless.png"))
+            store.page = .overview
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-overview-vless.png"))
+            let subLinks = [
+                "vless://0b7c3c5e-1111-4222-8333-123456789abc@203.0.113.7:443?security=reality&sni=www.microsoft.com&pbk=jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0&flow=xtls-rprx-vision#%F0%9F%87%B3%F0%9F%87%B1%20Amsterdam",
+                "vless://0b7c3c5e-1111-4222-8333-123456789abc@198.51.100.8:443?security=reality&sni=www.apple.com&pbk=jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0#%F0%9F%87%A9%F0%9F%87%AA%20Frankfurt",
+                "hy2://pw@203.0.113.9:8443?obfs=salamander&obfs-password=x#%F0%9F%87%AB%F0%9F%87%AE%20Helsinki%20UDP",
+                "vless://0b7c3c5e-1111-4222-8333-123456789abc@198.51.100.9:443?security=reality&pbk=jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0&type=xhttp#%F0%9F%87%B8%F0%9F%87%AA%20Stockholm%20XHTTP",
+            ]
+            var sd = SubscriptionData(url: "https://sub.example.com/api/sub/AbCdEf123", fetched: Date(timeIntervalSince1970: now - 1800),
+                                      title: "Example VPN", nodes: (try? Subscription.parse(body: subLinks.joined(separator: "\n"))) ?? [])
+            sd.total = 100 * 1_073_741_824; sd.download = 37 * 1_073_741_824; sd.expire = Date(timeIntervalSince1970: now + 40 * 86400)
+            store.subscription = sd
+            var sub = store.saved
+            sub.subscription = SubscriptionSettings(url: sd.url, selected: sd.nodes.first?.name)
+            sub.proxy = sd.nodes.first?.proxy ?? sub.proxy
+            store.saved = sub; store.draft = sub
+            store.page = .proxy
+            try? await Task.sleep(for: .milliseconds(600))
+            capture(window, out.appendingPathComponent("window-proxy-subscription.png"))
+            store.saved = s; store.draft = s; store.subscription = nil
             store.page = .settings
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-settings-toggles.png"))

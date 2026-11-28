@@ -14,6 +14,7 @@ CORE="$ROOT/core"
 T="$(mktemp -d "${TMPDIR:-/tmp}/lumen-tests.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 B="$T/bin" D="$T/data" H="$T/home"
+export TMPDIR="$T/tmp/"; mkdir -p "$TMPDIR"
 mkdir -p "$B" "$D" "$H/Library/Application Support/Lumen"
 
 PASS=0 FAIL=0
@@ -67,6 +68,11 @@ while [ \$# -gt 0 ]; do
 done
 host="\$(printf '%s\n' "\$cfg" | sed -n 's|^proxy = "[a-z0-9]*://\[\{0,1\}\([^]"]*\)\]\{0,1\}:[0-9]*"\$|\1|p')"
 printf '%s\n' "\$cfg" | sed -n 's/^proxy-user = //p' > "$T/curl.user"
+# через временный sing-box (VLESS и т. п.): «прокси» — его сервер
+if [ "\$host" = 127.0.0.1 ]; then
+  grep -q '^proxy-user = "lumen:[0-9a-f]\{32\}"\$' <<< "\$cfg" || { echo "box: нет пароля" >&2; exit 97; }
+  host="\$(cat "$T/st.box.server")"
+fi
 [ -n "\$cfg" ] || printf '%s\n' "\$url" >> "$T/curl.direct"   # запрос без прокси
 [ ! -e "$T/st.down.\$host" ] || { echo "curl: (7) Failed to connect" >&2; exit 7; }
 case "\$url" in
@@ -89,6 +95,11 @@ case "\$url" in
   *) exit 6 ;;
 esac
 EOF
+# nc: порт временного sing-box открыт, пока он «запущен»
+cat > "$B/nc" <<EOF
+#!/bin/bash
+pgrep -f lumen-box-mock >/dev/null
+EOF
 cat > "$B/dscl" <<EOF
 #!/bin/bash
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>dsAttrTypeStandard:NFSHomeDirectory</key><array><string>%s</string></array></dict></plist>' "$H"
@@ -103,11 +114,21 @@ chmod +x "$B"/*
 
 # sing-box в каталоге данных: настоящий, если передан SINGBOX. Иначе заглушка: `check` всегда «ок»,
 # `rule-set decompile` отдаёт заранее подготовленный JSON (st.decompile) или падает.
-if [ -n "${SINGBOX:-}" ]; then
-  printf '#!/bin/bash\nexec %q "$@"\n' "$SINGBOX" > "$D/sing-box"
-else
-  cat > "$D/sing-box" <<EOF
+# Временный sing-box для проверок (run) — всегда заглушка: настоящий пошёл бы к выдуманному серверу.
+cat > "$D/sing-box" <<EOF
 #!/bin/bash
+if [ "\$1" = run ]; then
+  [ ! -e "$T/st.box.fail" ] || exit 1
+  jq -r '.outbounds[0].server' "\$3" > "$T/st.box.server"
+  jq -r '.inbounds[0] | "\(.listen) \(.users[0].username)"' "\$3" > "$T/st.box.in"
+  echo run >> "$T/box.runs"
+  exec -a lumen-box-mock sleep 30
+fi
+EOF
+if [ -n "${SINGBOX:-}" ]; then
+  printf 'exec %q "$@"\n' "$SINGBOX" >> "$D/sing-box"
+else
+  cat >> "$D/sing-box" <<EOF
 if [ "\$1 \$2" = "rule-set decompile" ]; then
   [ -e "$T/st.decompile" ] && cmp -s "\$3" "$T/st.srs" || exit 1
   cp "$T/st.decompile" "\$5"
@@ -116,6 +137,8 @@ exit 0
 EOF
 fi
 chmod +x "$D/sing-box"
+ln -s "$D/sing-box" "$T/sing-box"      # временный sing-box без root берётся рядом с ctl
+cp "$CORE/render.jq" "$T/render.jq"
 cp "$CORE/render.jq" "$D/render.jq"
 cp "$CORE/geosite-anthropic.srs" "$D/geosite-anthropic.srs"
 
@@ -156,6 +179,35 @@ check "порт 0 отклоняется" '! jq ".proxy.port=0" "$EX" | render >
 jq '.backup_proxy={type:"http",server:"x y",port:8080}' "$EX" > "$T/s-backup.json"
 check "старый запасной прокси в настройках игнорируется" \
   '[ "$(render "$T/s-backup.json" | jq -r "[.outbounds[] | select(.tag == \"proxy\")] | length, .[0].server")" = "$(printf "1\n203.0.113.10")" ]'
+VL='.proxy={type:"vless",server:"vpn.example.com",port:443,uuid:"0b7c3c5e-1111-4222-8333-123456789abc",flow:"xtls-rprx-vision",tls:{server_name:"www.microsoft.com",fingerprint:"chrome",reality_public_key:"jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0",reality_short_id:"6ba85179e30d4fc2"}}'
+TJ='.proxy={type:"trojan",server:"t.example.com",port:443,password:"pw",transport:{type:"ws",path:"/ws",host:"cdn.example.com"}}'
+SS='.proxy={type:"shadowsocks",server:"203.0.113.9",port:8388,method:"2022-blake3-aes-128-gcm",password:"AAAAAAAAAAAAAAAAAAAAAA=="}'
+HY='.proxy={type:"hysteria2",server:"h.example.com",port:443,password:"pw",obfs_password:"ob",tls:{insecure:true}}'
+AT='.proxy={type:"anytls",server:"a.example.com",port:443,password:"pw"}'
+VG='.proxy={type:"vless",server:"g.example.com",port:443,uuid:"0b7c3c5e-1111-4222-8333-123456789abc",tls:{alpn:["h2"]},transport:{type:"grpc",service_name:"grpc"}}'
+check "VLESS Reality Vision: uTLS и reality" \
+  '[ "$(jq "$VL" "$EX" | render | jq -c ".outbounds[0] | [.type, .flow, .tls.utls.fingerprint, .tls.reality.short_id, .tls.server_name]")" = "[\"vless\",\"xtls-rprx-vision\",\"chrome\",\"6ba85179e30d4fc2\",\"www.microsoft.com\"]" ]'
+check "Trojan по ws: TLS обязателен, Host в заголовке" \
+  '[ "$(jq "$TJ" "$EX" | render | jq -c ".outbounds[0] | [.tls.enabled, .tls.server_name, .transport.headers.Host]")" = "[true,\"t.example.com\",\"cdn.example.com\"]" ]'
+check "Shadowsocks-2022" '[ "$(jq "$SS" "$EX" | render | jq -r ".outbounds[0].method")" = 2022-blake3-aes-128-gcm ]'
+check "Hysteria2 с obfs" '[ "$(jq "$HY" "$EX" | render | jq -c ".outbounds[0] | [.obfs.type, .tls.insecure]")" = "[\"salamander\",true]" ]'
+check "AnyTLS" '[ "$(jq "$AT" "$EX" | render | jq -r ".outbounds[0].tls.server_name")" = a.example.com ]'
+check "VLESS gRPC" '[ "$(jq "$VG" "$EX" | render | jq -r ".outbounds[0].transport.service_name")" = grpc ]'
+for bad in '.proxy.uuid="x"' '.proxy.flow="xtls-rprx-direct"' '.proxy.transport={type:"ws"}' \
+           '.proxy.transport={type:"xhttp"}' '.proxy.tls.server_name="a b"' '.proxy.tls.fingerprint="opera"' \
+           '.proxy.tls.reality_public_key="ключ"' '.proxy.tls.reality_short_id="zz"'; do
+  check "VLESS: отклоняется $bad" '! jq "$VL | $bad" "$EX" | render >/dev/null 2>&1'
+done
+check "Shadowsocks: неизвестный метод отклоняется" '! jq "$SS | .proxy.method=\"rc4-md5\"" "$EX" | render >/dev/null 2>&1'
+check "Trojan без пароля отклоняется" '! jq "$TJ | .proxy.password=\"\"" "$EX" | render >/dev/null 2>&1'
+check "путь с пробелом отклоняется" '! jq "$TJ | .proxy.transport.path=\"/a b\"" "$EX" | render >/dev/null 2>&1'
+check "SOCKS5 с TLS отклоняется" '! jq ".proxy.tls={}" "$EX" | render >/dev/null 2>&1'
+check "неизвестный тип отклоняется" '! jq ".proxy.type=\"wireguard\"" "$EX" | render >/dev/null 2>&1'
+if [ -n "${SINGBOX:-}" ]; then
+  for v in VL TJ SS HY AT VG; do
+    check "sing-box check: $v" 'jq "${!v}" "$EX" | render > "$T/rp.json" && "$SINGBOX" check -c "$T/rp.json"'
+  done
+fi
 check "geosite: rule-set подключён и указывает на файл ядра" \
   '[ "$(jq -r ".route.rule_set[0].path" "$T/r1.json")" = "$CORE/geosite-anthropic.srs" ]'
 check "geosite: TCP через прокси, UDP отклоняется" \
@@ -291,6 +343,38 @@ printf 'not json' > "$T/st.clash"
 check "API ответил мусором — null" '[ "$(ctl status | jq -c .stats)" = null ]'
 rm -f "$T/st.clash"
 ctl stop >/dev/null
+
+# ------------------------------------------------------------------ VLESS и прочие: временный sing-box
+section "проверки через временный sing-box (VLESS и т. п.)"
+VLIP="$VL | .proxy.server=\"198.51.100.30\""   # ipinfo-заглушка отвечает адресом сервера — нужен IP
+jq "$VLIP" "$EX" > "$SETTINGS"; ctl apply >/dev/null 2>&1; ctl start >/dev/null 2>&1
+rm -f "$T/box.runs" "$D/exit.json"; clear_events
+ctl proxy-check >/dev/null
+check "проверка прокси идёт через sing-box: сервер VLESS, вход 127.0.0.1 с паролем" \
+  '[ "$(cat "$T/st.box.server")" = 198.51.100.30 ] && [ "$(cat "$T/st.box.in")" = "127.0.0.1 lumen" ]'
+check "один sing-box на всю команду (проверка + IP выхода)" '[ "$(wc -l < "$T/box.runs" | tr -d " ")" = 1 ] && [ "$(jq -r .ip "$D/exit.json")" = 198.51.100.30 ]'
+sleep 0.3
+check "после команды sing-box остановлен, каталог удалён" \
+  '! pgrep -f lumen-box-mock >/dev/null && ! ls -d "${TMPDIR:-/tmp}"/lumen-box.* >/dev/null 2>&1'
+touch "$T/st.down.198.51.100.30"; clear_events; ctl watch >/dev/null; ctl watch >/dev/null
+check "сервер VLESS лежит — событие proxy_down" '[ "$(kinds)" = "proxy_down " ]'
+rm -f "$T/st.down.198.51.100.30"
+touch "$T/st.box.fail"
+check "sing-box не запустился — понятная причина" '[ "$(ctl proxy-check | jq -r .probe)" = "fail sing-box не принял настройки сервера" ]'
+rm -f "$T/st.box.fail"
+ctl stop >/dev/null
+check "туннель выключен — проверка всё равно работает" '[ "$(ctl proxy-check | jq -r .probe | cut -d" " -f1)" = ok ]'
+check "proxy-test без root: черновик VLESS проверяется, 3 замера" \
+  '[ "$(jq "$VL" "$EX" | bash "$T/ctl.root" proxy-test 3 | jq -c "[.ok, (.ms | length)]")" = "[true,3]" ]'
+check "proxy-test: кривые настройки — причина из render.jq" \
+  'jq "$VL | .proxy.uuid=\"x\"" "$EX" | bash "$T/ctl.root" proxy-test | jq -r .error | grep -q "proxy.uuid"'
+touch "$T/st.down.vpn.example.com"
+check "proxy-test: сервер лежит — ok=false" '[ "$(jq "$VL" "$EX" | bash "$T/ctl.root" proxy-test | jq .ok)" = false ]'
+rm -f "$T/st.down.vpn.example.com"
+check "proxy-test: SOCKS5 тоже проверяется (без sing-box)" '[ "$(bash "$T/ctl.root" proxy-test < "$EX" | jq .ok)" = true ]'
+sleep 0.3
+check "после proxy-test ничего не осталось" '! pgrep -f lumen-box-mock >/dev/null && ! ls "${TMPDIR:-/tmp}"/lumen-box.* >/dev/null 2>&1'
+cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1
 
 # ------------------------------------------------------------------ репутация IP
 section "служба: репутация IP выхода"

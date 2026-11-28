@@ -30,7 +30,8 @@
 
 **Lumen** is a free, open-source **split-tunneling app for macOS**. It routes Claude Desktop, Claude Code
 (CLI and the VS Code extension), VS Code and your terminal — plus every request to Anthropic from any app —
-through **your own SOCKS5 or HTTP proxy**, while everything else goes direct.
+through **your own proxy or VPN server** — SOCKS5, HTTP, VLESS (Reality, Vision), Trojan, Shadowsocks-2022,
+Hysteria2 or AnyTLS, a single link or a provider subscription — while everything else goes direct.
 
 - **Two-layer kill switch:** inside the tunnel Anthropic traffic has no direct route, and a macOS firewall (pf)
   rule blocks direct connections to Anthropic IP ranges even when the tunnel is off.
@@ -52,7 +53,8 @@ Requires macOS 14+ on Apple Silicon. [Download the DMG](https://github.com/newer
 просто игнорирует.
 
 **Lumen** перехватывает трафик на уровне системы и раскладывает его сам: Claude, VS Code, терминал и любые
-запросы к Anthropic — через ваш SOCKS5- или HTTP-прокси, всё остальное — напрямую. Одна кнопка, никаких переменных окружения
+запросы к Anthropic — через ваш прокси или сервер (SOCKS5, HTTP, VLESS Reality, Trojan, Shadowsocks, Hysteria2,
+AnyTLS — ссылкой или подпиской), всё остальное — напрямую. Одна кнопка, никаких переменных окружения
 и ручных настроек в приложениях.
 
 <br/>
@@ -206,8 +208,27 @@ Lumen не подписан сертификатом Apple, поэтому пр�
 
 ### Какой прокси подходит
 
-Подойдёт **SOCKS5** или **HTTP**. Тип берётся из схемы `socks5://` / `http://`, а без схемы — из переключателя
-«Тип прокси» в мастере. Мастер понимает строку в любом из форматов:
+**Ссылка на сервер** — то, что выдают панели (3x-ui, Marzban, Remnawave) и VPN-провайдеры:
+
+| Протокол | Ссылка | Что поддерживается |
+|---|---|---|
+| VLESS | `vless://…` | Reality, TLS, без TLS; Vision; транспорт TCP, WebSocket, gRPC, HTTP/2, HTTPUpgrade |
+| Trojan | `trojan://…` | TLS; TCP, WebSocket, gRPC, HTTP/2, HTTPUpgrade |
+| Shadowsocks | `ss://…` | 2022-blake3-* и AEAD (aes-gcm, chacha20) |
+| Hysteria2 | `hysteria2://…`, `hy2://…` | маскировка salamander |
+| AnyTLS | `anytls://…` | |
+
+Не поддерживаются: **XHTTP** (его нет в sing-box), VLESS Encryption, VMess, плагины Shadowsocks. Такой сервер
+Lumen не примет и скажет почему — попросите у провайдера VLESS + TCP + Reality.
+
+**Подписка** — https-ссылка провайдера со списком серверов. Lumen показывает серверы (с трафиком и сроком, если
+провайдер их отдаёт), вы выбираете один. Раз в 12 часов (или как задал провайдер) и сразу, если сервер перестал
+отвечать, Lumen обновляет подписку: если провайдер заменил выбранный сервер, подхватит новый адрес. **На другой
+сервер сам не переключается** — это сменило бы IP посреди сессии. Нужна обычная подписка (base64, «для v2rayN»);
+форматы Clash и sing-box не подходят.
+
+**SOCKS5** или **HTTP** — строкой или полями. Тип берётся из схемы `socks5://` / `http://`, а без схемы — из
+переключателя «Тип прокси». Lumen понимает строку в любом из форматов:
 
 | Формат | Пример |
 |---|---|
@@ -217,7 +238,8 @@ Lumen не подписан сертификатом Apple, поэтому пр�
 | `хост:порт:логин:пароль` | `203.0.113.10:1080:user:pass` |
 | `хост:порт` | `203.0.113.10:1080` — без логина |
 
-Lumen сразу проверит, что прокси отвечает и пропускает к `api.anthropic.com`. macOS один раз спросит пароль
+Lumen сразу проверит, что сервер отвечает и пропускает к `api.anthropic.com` (VLESS и остальные — через
+временный sing-box без прав администратора). macOS один раз спросит пароль
 администратора — он нужен, чтобы поставить ядро и kill switch.
 
 > 🔐 Контрольная сумма лежит рядом с DMG в релизе: `shasum -a 256 Lumen-*.dmg`
@@ -309,9 +331,10 @@ Lumen работает через собственный туннельный и
 <summary><b>Какой прокси подходит?</b></summary>
 <br/>
 
-Любой **SOCKS5** или **HTTP** в нужной вам стране — с логином и паролем или без. Отдельного «HTTPS-прокси»
-не бывает: строку `https://…` Lumen считает HTTP-прокси.
-Форматы строки — в разделе [«Установка»](#какой-прокси-подходит).
+**SOCKS5** или **HTTP** в нужной вам стране — с логином и паролем или без; строку `https://логин:пароль@хост:порт`
+Lumen считает HTTP-прокси. Или **сервер VLESS, Trojan, Shadowsocks, Hysteria2, AnyTLS** — ссылкой или подпиской.
+Там, где режут VPN (Россия, Китай), простые SOCKS5 и HTTP видны DPI и их легко заблокировать — лучше VLESS + Reality.
+Подробности — в разделе [«Установка»](#какой-прокси-подходит).
 </details>
 
 ### 🔒 Безопасность и приватность
@@ -477,7 +500,8 @@ cd app
 | `killswitch-on` / `killswitch-off` | включает или выключает kill switch; выбор хранится в файле `ks.off` |
 | `watch` | работа службы раз в 10 секунд: kill switch, журнал событий (только перемены), обрезка журналов |
 | `logs events\|core\|killswitch\|clear` | журналы для вкладки «Журнал»; сами файлы доступны только root |
-| `proxy-check` | проверить прокси и IP выхода сейчас |
+| `proxy-check` | проверить прокси и IP выхода сейчас (VLESS и прочие — через временный sing-box на 127.0.0.1 со случайным паролем) |
+| `proxy-test [N]` | без root: проверить черновик настроек со stdin, N раз запросить `api.anthropic.com` через сервер |
 
 Тесты ядра (без root и без сети, с подставными системными командами): `core/tests/run.sh`; с переменной
 `SINGBOX=/путь/к/sing-box` они ещё и прогоняют `sing-box check` на собранных конфигах. Те же тесты идут в CI.
