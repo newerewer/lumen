@@ -490,6 +490,8 @@ struct InfoRow: View {
     var mono = false
     /// Без действия строка — просто сведения: без стрелки и подсветки.
     var action: (() -> Void)? = nil
+    /// Подсветка без мыши — только для снимков экрана.
+    var highlighted = false
     @State private var hover = false
 
     var body: some View {
@@ -520,7 +522,14 @@ struct InfoRow: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
-        .background(hover ? Palette.surface2.opacity(0.7) : .clear)
+        // Подсветка — плашка внутри карточки, как в списках macOS: не упирается в рамку
+        // и не заходит на разделители соседних строк.
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(hover || highlighted ? Palette.surface2 : .clear)
+                .padding(.horizontal, 5).padding(.vertical, 3)
+        )
+        .animation(.easeOut(duration: 0.12), value: hover)
         .contentShape(Rectangle())
     }
 }

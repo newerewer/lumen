@@ -101,7 +101,7 @@ struct OverviewPage: View {
                             : store.killSwitchWanted ? "Не активен" : "Выключен",
                         tone: store.killSwitchOn ? .ok : (store.killSwitchWanted ? .bad : .warn)) { store.page = .killswitch }
                 RowDivider()
-                InfoRow(icon: "square.grid.2x2", title: "Через прокси", value: appsCountText,
+                InfoRow(icon: "arrow.triangle.branch", title: "Через прокси", value: appsCountText,
                         tone: state == .on ? .ok : .idle) { store.page = .routes }
                 RowDivider()
                 InfoRow(icon: "list.bullet.rectangle", title: "Журнал", value: store.journalShort,
