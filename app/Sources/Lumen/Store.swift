@@ -359,9 +359,9 @@ final class Store {
         Task {
             await refresh()
             // Свежий IP выхода и состояние прокси от службы (только при работающем туннеле).
+            // Репутацию IP здесь не проверяем — только по кнопке во вкладке «IP».
             if status?.tun_up == true {
                 _ = try? await Core.ctl("proxy-check")
-                _ = try? await Core.ctl("ip-check")
                 await refresh()
             }
             let items = await Diagnostics.run(settings: settings, status: status, coreInstalled: coreInstalled)

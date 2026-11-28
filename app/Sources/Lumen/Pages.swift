@@ -86,7 +86,8 @@ struct OverviewPage: View {
                         mono: !store.saved.proxy.server.isEmpty) { store.page = .proxy }
                 RowDivider()
                 if state == .on, let e = store.status?.exit {
-                    InfoRow(icon: "location", title: "Выход", value: exitValue(e), tone: store.status?.trust?.tone ?? .ok) { store.page = .ip }
+                    InfoRow(icon: "location", title: "Выход", value: exitValue(e),
+                            tone: store.status?.trust.flatMap { $0.ip == e.ip ? $0.tone : nil } ?? .ok) { store.page = .ip }
                     RowDivider()
                 }
                 if state == .on || store.ping != nil || store.pinging {
@@ -705,8 +706,8 @@ struct SettingsPage: View {
                     Toggle(isOn: Binding(get: { store.draft.exit_check != false },
                                          set: { store.draft.exit_check = $0 ? nil : false })) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Проверять IP выхода и его репутацию").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
-                            Text("Через ваш прокси к ipinfo.io, claude.ai, proxycheck.io и ip-api.com — сервисы видят только адрес прокси. Смена страны и плохая репутация попадут в журнал")
+                            Text("Проверять IP выхода").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
+                            Text("Раз в 30 минут через ваш прокси к ipinfo.io — сервис видит только адрес прокси. Смена страны попадёт в журнал. Репутация IP проверяется только по кнопке во вкладке «IP»")
                                 .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
                         }
                     }

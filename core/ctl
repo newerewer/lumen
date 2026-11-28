@@ -14,7 +14,8 @@
 #   ctl logs events|core|killswitch|clear   журналы для приложения (сами файлы — только root)
 #   ctl proxy-check     сейчас проверить прокси и IP выхода (иначе служба делает это сама)
 #   ctl proxy-use main|backup   переключить выход на основной или запасной прокси
-#   ctl ip-check        оценить репутацию IP выхода (claude.ai, proxycheck.io, ip-api.com — через прокси)
+#   ctl ip-check        оценить репутацию IP выхода (claude.ai, proxycheck.io, ip-api.com — через прокси);
+#                       только по кнопке, туннель для этого не нужен: curl идёт прямо в прокси
 #   (ctl status отдаёт и счётчики трафика sing-box — из его Clash API на 127.0.0.1:20808)
 set -u
 set -o pipefail
@@ -53,7 +54,6 @@ GEOSITE="$DATA/geosite-anthropic.srs"     # база доменов Anthropic д
 GEOSITE_URL="https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-anthropic.srs"
 GEOSITE_EVERY=86400  # с
 TRUST="$DATA/iptrust.json"   # репутация IP выхода
-TRUST_EVERY=86400    # с; кроме этого — при смене IP выхода и по кнопке
 # Страны, где Claude недоступен: выход оттуда — гарантированные проблемы с аккаунтом.
 CLAUDE_BLOCKED_CC="BY CN CU HK IR KP MO RU SY VE"
 API_URL="http://127.0.0.1:20808"
@@ -389,14 +389,7 @@ watch_proxy() {
     H_EXIT_AT=$now
     exit_check "$(proxy_config "$act")" || true
   fi
-  # Репутацию проверяем при смене IP выхода и раз в сутки (у бесплатных сервисов лимиты).
-  if [ ! -e "$EXIT_OFF" ] && [ "$H_PROXY" != bad ] && [ -s "$EXIT_INFO" ]; then
-    if [ "$(jq_ -r '.ip // ""' "$EXIT_INFO" 2>/dev/null)" != "$(jq_ -r '.ip // ""' "$TRUST" 2>/dev/null)" ] \
-       || [ $((now - H_TRUST_AT)) -ge $TRUST_EVERY ]; then
-      H_TRUST_AT=$now
-      ip_trust "$(proxy_config "$act")" || true
-    fi
-  fi
+  # Репутацию IP служба сама не проверяет — только по кнопке (ctl ip-check).
   if [ "$H_PROXY" != bad ] && [ $((now - H_GEO_AT)) -ge $GEOSITE_EVERY ]; then
     H_GEO_AT=$now
     geosite_update "$(proxy_config "$act")" || true

@@ -349,10 +349,13 @@ check "iptrust.json только для root" '[ "$(stat -f %Lp "$D/iptrust.json
 pc 198.51.100.20 no Business 10; ia false false false
 clear_events
 ctl proxy-use backup >/dev/null; ctl watch >/dev/null
-check "сменился IP выхода — репутация проверена сама" \
-  '[ "$(jq -r .ip "$D/iptrust.json")" = 198.51.100.20 ] && [ "$(jq -r .score "$D/iptrust.json")" = 90 ] && [ "$(last_kinds 1)" = ip_trust ]'
+check "сменился IP выхода — служба репутацию сама не проверяет" \
+  '[ "$(jq -r .ip "$D/iptrust.json")" = 203.0.113.10 ] && ! grep -q ip_trust "$D/events.log"'
+ctl stop >/dev/null
+check "туннель выключен — проверка по кнопке всё равно идёт через прокси" \
+  '[ "$(ctl ip-check | jq -r "\"\(.ip) \(.score)\"")" = "198.51.100.20 90" ]'
 rm -f "$T/st.trust_on"
-ctl proxy-use main >/dev/null; ctl stop >/dev/null
+ctl proxy-use main >/dev/null
 
 # ------------------------------------------------------------------ база доменов
 section "служба: обновление базы доменов Anthropic"

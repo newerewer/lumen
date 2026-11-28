@@ -68,7 +68,7 @@ struct IPPage: View {
     @Environment(Store.self) private var store
 
     private var trust: IPTrust? { store.status?.trust }
-    private var tunnelOn: Bool { store.status?.tun_up == true }
+    private var proxySet: Bool { !store.saved.proxy.server.isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -86,14 +86,13 @@ struct IPPage: View {
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(store.ipChecking || !tunnelOn)
+                .disabled(store.ipChecking || !proxySet)
             }
 
-            if !tunnelOn {
-                Banner(tone: .warn, text: "Проверка идёт через прокси — включите туннель на «Обзоре».")
-            }
-            if store.saved.exit_check == false {
-                Banner(tone: .warn, text: "Проверка IP выхода выключена в «Настройках».")
+            if !proxySet {
+                Banner(tone: .warn, text: "Сначала укажите прокси во вкладке «Прокси».")
+            } else if let t = trust, let exit = store.status?.exit, exit.ip != t.ip {
+                Banner(tone: .warn, text: "IP выхода сменился после проверки — нажмите «Проверить», чтобы оценить новый.")
             }
 
             if let t = trust {
@@ -125,7 +124,7 @@ struct IPPage: View {
                 }
             } else {
                 Card {
-                    Text(tunnelOn ? "Ещё не проверялся. Нажмите «Проверить»." : "Ещё не проверялся.")
+                    Text("Ещё не проверялся. Нажмите «Проверить».")
                         .font(.system(size: 13)).foregroundStyle(Palette.silverFaint)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -134,7 +133,7 @@ struct IPPage: View {
             historyCard
 
             HStack(alignment: .top, spacing: 12) {
-                Text("Источники: claude.ai (какой IP видит Claude), proxycheck.io и ip-api.com (репутация). Все запросы идут через ваш прокси — сервисы видят только его адрес. Проверка — при включении туннеля, смене IP и по кнопке.")
+                Text("Источники: claude.ai (какой IP видит Claude), proxycheck.io и ip-api.com (репутация). Проверка — только по кнопке, с туннелем и без: запросы всегда идут через ваш прокси, сервисы видят только его адрес.")
                     .font(.system(size: 12)).foregroundStyle(Palette.silverFaint)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)

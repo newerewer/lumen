@@ -71,6 +71,24 @@ enum Snapshot {
             }
             render(store, name, out)
         }
+        // Вкладка «IP»: проверка по кнопке и при выключенном туннеле; IP сменился после проверки.
+        let trust = IPTrust(t: Date().addingTimeInterval(-3 * 3600).timeIntervalSince1970, ip: "203.0.113.10",
+                            country: "NL", seen_by_claude: true, type: "residential", provider: "Test ISP",
+                            asn: "AS64500", risk: 5, hosting: false, mobile: false, tor: false,
+                            proxy_proxycheck: false, proxy_ipapi: false, restricted: false, score: 95,
+                            verdict: "clean", sources: ["claude.ai", "proxycheck.io", "ip-api.com"])
+        for (name, st) in [("ip-tunnel-off", blocked), ("ip-changed", on)] {
+            var s = st
+            s.trust = trust
+            if name == "ip-changed" {
+                s.exit = ExitInfo(ip: "198.51.100.20", country: "DE", city: "", org: "", t: Date().timeIntervalSince1970)
+            }
+            let store = Store(preview: settings)
+            store.page = .ip
+            store.status = s
+            store.coreInstalled = true
+            render(store, name, out)
+        }
         exit(0)
     }
 
