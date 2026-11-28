@@ -27,7 +27,7 @@ enum Snapshot {
             ("overview-happ", .overview, blocked, true),
             ("overview-notinstalled", .overview, nil, false),
             ("proxy", .proxy, on, true),
-            ("apps", .apps, on, true),
+            ("routes", .routes, on, true),
             ("killswitch", .killswitch, on, true),
             ("settings", .settings, on, true),
         ]
@@ -174,7 +174,7 @@ struct WindowShot: NSViewRepresentable {
                 try? info.write(to: out.appendingPathComponent("windowed.txt"), atomically: true, encoding: .utf8)
             }
             NSApp.appearance = NSAppearance(named: .darkAqua)
-            for page in [Store.Page.overview, .proxy, .apps, .settings] {
+            for page in [Store.Page.overview, .proxy, .routes, .ip, .settings] {
                 store.page = page
                 try? await Task.sleep(for: .milliseconds(500))
                 capture(window, out.appendingPathComponent("window-\(page.rawValue).png"))
@@ -229,27 +229,35 @@ struct WindowShot: NSViewRepresentable {
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-journal-light.png"))
 
-            // Выход, запасной прокси, обновление.
+            // Выход, обновление, отложенные маршруты, прокси, маршруты.
             NSApp.appearance = NSAppearance(named: .darkAqua)
-            var sb = s
-            sb.backup_proxy = ProxySettings(type: .http, server: "198.51.100.20", port: 8080, username: "backup", password: "x")
-            store.saved = sb; store.draft = sb
             store.status?.exit = ExitInfo(ip: "203.0.113.10", country: "NL", city: "Amsterdam", org: "AS64500 Example", t: now - 300)
             store.status?.proxy_state = "ok"
-            store.status?.has_backup = true
             store.update = Updater.Release(version: "0.4.0", page: URL(string: "https://github.com/newerewer/lumen/releases")!,
                                            dmg: URL(string: "https://github.com/newerewer/lumen/releases/download/v0.4.0/Lumen-0.4.0-arm64.dmg"), sha: nil, notes: "")
             store.page = .overview
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-overview-exit.png"))
             store.update = nil
-            store.status?.proxy_active = "backup"
+            store.status?.pending = true
             try? await Task.sleep(for: .milliseconds(500))
-            capture(window, out.appendingPathComponent("window-overview-backup.png"))
-            store.status?.proxy_active = "main"
+            capture(window, out.appendingPathComponent("window-overview-pending.png"))
+            store.page = .routes
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-routes-pending.png"))
+            store.status?.pending = false
+            store.status?.proxy_state = "bad"
+            store.page = .overview
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-overview-proxy-down.png"))
+            store.status?.proxy_state = "ok"
             store.page = .proxy
             try? await Task.sleep(for: .milliseconds(500))
-            capture(window, out.appendingPathComponent("window-proxy-backup.png"))
+            capture(window, out.appendingPathComponent("window-proxy.png"))
+            store.draft.proxy.server = "198.51.100.20"
+            try? await Task.sleep(for: .milliseconds(500))
+            capture(window, out.appendingPathComponent("window-proxy-dirty.png"))
+            store.draft = store.saved
             store.page = .settings
             try? await Task.sleep(for: .milliseconds(500))
             capture(window, out.appendingPathComponent("window-settings-toggles.png"))
@@ -310,7 +318,7 @@ struct WindowShot: NSViewRepresentable {
             store.saved = s; store.draft = s
             NSApp.appearance = NSAppearance(named: .aqua)
             NSApp.appearance = NSAppearance(named: .aqua)
-            for page in [Store.Page.overview, .proxy, .apps, .settings] {
+            for page in [Store.Page.overview, .proxy, .routes, .ip, .settings] {
                 store.page = page
                 try? await Task.sleep(for: .milliseconds(500))
                 capture(window, out.appendingPathComponent("window-\(page.rawValue)-light.png"))
@@ -326,7 +334,7 @@ struct WindowShot: NSViewRepresentable {
             window.toggleFullScreen(nil)
             try? await Task.sleep(for: .milliseconds(2500))
             capture(window, out.appendingPathComponent("window-fullscreen.png"))
-            for page in [Store.Page.overview, .apps, .killswitch, .settings] {
+            for page in [Store.Page.overview, .proxy, .routes, .killswitch, .ip, .settings] {
                 store.page = page
                 try? await Task.sleep(for: .milliseconds(600))
                 capture(window, out.appendingPathComponent("window-fullscreen-\(page.rawValue).png"))
@@ -376,7 +384,7 @@ struct PageBody: View {
         switch store.page {
         case .overview: OverviewPage()
         case .proxy: ProxyPage()
-        case .apps: AppsPage()
+        case .routes: RoutesPage()
         case .killswitch: KillSwitchPage()
         case .ip: IPPage()
         case .journal: JournalPage()

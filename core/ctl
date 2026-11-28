@@ -4,6 +4,9 @@
 # пользователь вызывает его через sudo без пароля (только этот файл, см. install.sh).
 #
 #   ctl apply       собрать конфиг из ~/Library/Application Support/Lumen/settings.json
+#                   (и перезапустить туннель, если конфиг изменился и туннель работает)
+#   ctl apply --defer   то же, но работающий туннель не трогать: новый конфиг ждёт в
+#                   config.pending.json до «ctl apply» или следующего «ctl start»
 #   ctl start       поднять туннель (откажет, если трафик уже держит другой VPN, например Happ)
 #   ctl stop        опустить туннель (kill switch для Anthropic остаётся)
 #   ctl status      состояние в JSON
@@ -13,7 +16,6 @@
 #   ctl watch           то, что служба делает раз в 10 с: kill switch, журнал событий, обрезка журналов
 #   ctl logs events|core|killswitch|clear   журналы для приложения (сами файлы — только root)
 #   ctl proxy-check     сейчас проверить прокси и IP выхода (иначе служба делает это сама)
-#   ctl proxy-use main|backup   переключить выход на основной или запасной прокси
 #   ctl ip-check        оценить репутацию IP выхода (claude.ai, proxycheck.io, ip-api.com — через прокси);
 #                       только по кнопке, туннель для этого не нужен: curl идёт прямо в прокси
 #   ctl ip-check-direct оценить текущий IP без прокси (когда прокси не указан). Root не нужен:
@@ -45,13 +47,13 @@ KSLOG="$DATA/killswitch.log"
 EVENTS="$DATA/events.log"   # журнал событий: по строке JSON на событие, хранится 7 дней
 HEALTH="$DATA/health"       # что служба видела в прошлый раз — чтобы писать только перемены
 PRUNED="$DATA/events.pruned"
-CONFIG_MAIN="$DATA/config.main.json"      # конфиг с основным прокси
-CONFIG_BACKUP="$DATA/config.backup.json"  # с запасным (есть, только если он задан)
-PROXY_ACTIVE="$DATA/proxy.active"         # main | backup
+# Остатки запасного прокси (до 0.4): apply их удаляет. Запасного больше нет — другой прокси
+# значит другой IP посреди сессии; если прокси не отвечает, трафик через него просто блокируется.
+LEGACY_FILES="config.main.json config.backup.json proxy.active"
+PENDING="$DATA/config.pending.json"   # новый конфиг, который ждёт переподключения туннеля
 EXIT_INFO="$DATA/exit.json"               # IP и страна выхода, как их видят сайты
 EXIT_OFF="$DATA/exit.off"                 # пользователь выключил проверку IP выхода
 PROBE_EVERY=60       # с; при сбое — каждые 20 с
-MAIN_RETRY_EVERY=300 # с; на запасном — как часто пробовать основной
 EXIT_EVERY=1800      # с
 GEOSITE="$DATA/geosite-anthropic.srs"     # база доменов Anthropic для sing-box
 GEOSITE_URL="https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-anthropic.srs"
@@ -85,7 +87,7 @@ dur() {
 }
 
 H_TUN=off H_DOWN=0 H_PID="" H_VPN="" H_KS="" H_BOOT=""
-H_PROXY="" H_FAILS=0 H_PROBE_AT=0 H_MAIN_AT=0 H_MAIN_OK=0 H_EXIT_AT=0 H_GEO_AT=0 H_TRUST_AT=0
+H_PROXY="" H_FAILS=0 H_PROBE_AT=0 H_EXIT_AT=0 H_GEO_AT=0 H_TRUST_AT=0
 health_load() {
   [ -f "$HEALTH" ] || return 0
   local k v
@@ -93,20 +95,20 @@ health_load() {
     case "$v" in *[!A-Za-z0-9._-]*) continue ;; esac
     case "$k" in
       TUN) H_TUN=$v ;; DOWN) H_DOWN=$v ;; PID) H_PID=$v ;; VPN) H_VPN=$v ;; KS) H_KS=$v ;; BOOT) H_BOOT=$v ;;
-      PROXY) H_PROXY=$v ;; FAILS) H_FAILS=$v ;; PROBE_AT) H_PROBE_AT=$v ;; MAIN_AT) H_MAIN_AT=$v ;;
-      MAIN_OK) H_MAIN_OK=$v ;; EXIT_AT) H_EXIT_AT=$v ;; GEO_AT) H_GEO_AT=$v ;; TRUST_AT) H_TRUST_AT=$v ;;
+      PROXY) H_PROXY=$v ;; FAILS) H_FAILS=$v ;; PROBE_AT) H_PROBE_AT=$v ;;
+      EXIT_AT) H_EXIT_AT=$v ;; GEO_AT) H_GEO_AT=$v ;; TRUST_AT) H_TRUST_AT=$v ;;
     esac
   done < "$HEALTH"
   local n
-  for n in H_DOWN H_FAILS H_PROBE_AT H_MAIN_AT H_MAIN_OK H_EXIT_AT H_GEO_AT H_TRUST_AT; do
+  for n in H_DOWN H_FAILS H_PROBE_AT H_EXIT_AT H_GEO_AT H_TRUST_AT; do
     case "${!n}" in ""|*[!0-9]*) printf -v "$n" 0 ;; esac
   done
 }
 health_save() {
   ( umask 077
-    printf 'TUN=%s\nDOWN=%s\nPID=%s\nVPN=%s\nKS=%s\nBOOT=%s\nPROXY=%s\nFAILS=%s\nPROBE_AT=%s\nMAIN_AT=%s\nMAIN_OK=%s\nEXIT_AT=%s\nGEO_AT=%s\nTRUST_AT=%s\n' \
+    printf 'TUN=%s\nDOWN=%s\nPID=%s\nVPN=%s\nKS=%s\nBOOT=%s\nPROXY=%s\nFAILS=%s\nPROBE_AT=%s\nEXIT_AT=%s\nGEO_AT=%s\nTRUST_AT=%s\n' \
       "$H_TUN" "$H_DOWN" "$H_PID" "$H_VPN" "$H_KS" "$H_BOOT" \
-      "$H_PROXY" "$H_FAILS" "$H_PROBE_AT" "$H_MAIN_AT" "$H_MAIN_OK" "$H_EXIT_AT" "$H_GEO_AT" "$H_TRUST_AT" > "$HEALTH.tmp" ) && mv -f "$HEALTH.tmp" "$HEALTH"
+      "$H_PROXY" "$H_FAILS" "$H_PROBE_AT" "$H_EXIT_AT" "$H_GEO_AT" "$H_TRUST_AT" > "$HEALTH.tmp" ) && mv -f "$HEALTH.tmp" "$HEALTH"
 }
 
 singbox_pid() { launchctl print "system/$LABEL" 2>/dev/null | awk '$1 == "pid" { print $3; exit }'; }
@@ -136,18 +138,7 @@ api_stats() {
   [ -n "$out" ] && echo "$out" || echo null
 }
 
-# ---------------------------------------------------------------- прокси: проверка и запасной
-has_backup() { [ -f "$CONFIG_BACKUP" ]; }
-proxy_active() {
-  if [ "$(cat "$PROXY_ACTIVE" 2>/dev/null)" = backup ] && has_backup; then echo backup; else echo main; fi
-}
-# Конфиг с нужным прокси. До первого apply новой версии есть только общий config.json.
-proxy_config() {
-  if [ "$1" = backup ]; then echo "$CONFIG_BACKUP"
-  elif [ -f "$CONFIG_MAIN" ]; then echo "$CONFIG_MAIN"
-  else echo "$CONFIG"; fi
-}
-proxy_name() { if [ "$1" = backup ]; then echo "Запасной"; else echo "Основной"; fi; }
+# ---------------------------------------------------------------- прокси: проверка
 
 # Настройки curl для выхода через прокси из конфига sing-box. Логин и пароль идут через stdin,
 # а не в аргументах: так их не видно в списке процессов.
@@ -184,16 +175,6 @@ proxy_probe() {
     *) echo "fail ошибка curl $rc" ;;
   esac
   return 1
-}
-
-# Переключить выход: конфиг с нужным прокси становится рабочим, sing-box перезапускается.
-switch_proxy() {
-  local src; src="$(proxy_config "$1")"
-  [ -f "$src" ] || return 1
-  ( umask 077; cp -f "$src" "$CONFIG.tmp" ) && mv -f "$CONFIG.tmp" "$CONFIG" || return 1
-  echo "$1" > "$PROXY_ACTIVE"
-  H_PID=""   # перезапуск по нашей воле — не событие
-  if singbox_loaded; then launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true; fi
 }
 
 # IP и страна выхода: узнаём через сам прокси (ipinfo.io, запасной — ifconfig.co).
@@ -363,56 +344,32 @@ geosite_update() {
   rm -f "$tmp"
 }
 
-# Раз в минуту (при сбое — чаще) проверяем текущий прокси. Два провала подряд — событие и,
-# если задан запасной и он отвечает, переключение на него. С запасного возвращаемся, когда
-# основной ответит два раза подряд (проверка раз в 5 минут).
+# Раз в минуту (при сбое — каждые 20 с) проверяем прокси. Два провала подряд — событие.
+# Переключаться некуда и незачем: пока прокси молчит, трафик через него просто не идёт.
 watch_proxy() {
-  local now=$1 act cfg res res2 every=$PROBE_EVERY
-  act="$(proxy_active)"; cfg="$(proxy_config "$act")"
+  local now=$1 res every=$PROBE_EVERY
   [ "$H_FAILS" -eq 0 ] || every=20
   if [ $((now - H_PROBE_AT)) -ge $every ]; then
     H_PROBE_AT=$now
-    if res="$(proxy_probe "$cfg")"; then
-      [ "$H_PROXY" != bad ] || ev ok proxy_ok "$(proxy_name "$act") прокси снова отвечает"
+    if res="$(proxy_probe "$CONFIG")"; then
+      [ "$H_PROXY" != bad ] || ev ok proxy_ok "Прокси снова отвечает"
       H_PROXY=ok; H_FAILS=0
     else
       H_FAILS=$((H_FAILS + 1))
-      if [ "$H_FAILS" -ge 2 ]; then
-        if [ "$H_PROXY" != bad ]; then
-          ev bad proxy_down "$(proxy_name "$act") прокси не отвечает: ${res#fail }"
-          H_PROXY=bad
-        fi
-        if [ "$act" = main ] && has_backup; then
-          if res2="$(proxy_probe "$CONFIG_BACKUP")"; then
-            switch_proxy backup && {
-              ev warn proxy_failover "Переключился на запасной прокси"
-              act=backup; H_PROXY=ok; H_FAILS=0; H_MAIN_AT=$now; H_MAIN_OK=0; H_EXIT_AT=0
-            }
-          elif [ "$H_FAILS" -eq 2 ]; then
-            ev bad proxy_backup_down "Запасной прокси тоже не отвечает: ${res2#fail }"
-          fi
-        fi
+      if [ "$H_FAILS" -ge 2 ] && [ "$H_PROXY" != bad ]; then
+        ev bad proxy_down "Прокси не отвечает: ${res#fail }. Трафик через прокси заблокирован, ваш IP не используется"
+        H_PROXY=bad
       fi
-    fi
-  fi
-  if [ "$act" = backup ] && [ $((now - H_MAIN_AT)) -ge $MAIN_RETRY_EVERY ]; then
-    H_MAIN_AT=$now
-    if proxy_probe "$(proxy_config main)" >/dev/null; then H_MAIN_OK=$((H_MAIN_OK + 1)); else H_MAIN_OK=0; fi
-    if [ "$H_MAIN_OK" -ge 2 ]; then
-      switch_proxy main && {
-        ev ok proxy_back "Основной прокси снова отвечает — вернулся на него"
-        act=main; H_MAIN_OK=0; H_EXIT_AT=0
-      }
     fi
   fi
   if [ ! -e "$EXIT_OFF" ] && [ "$H_PROXY" != bad ] && [ $((now - H_EXIT_AT)) -ge $EXIT_EVERY ]; then
     H_EXIT_AT=$now
-    exit_check "$(proxy_config "$act")" || true
+    exit_check "$CONFIG" || true
   fi
   # Репутацию IP служба сама не проверяет — только по кнопке (ctl ip-check).
   if [ "$H_PROXY" != bad ] && [ $((now - H_GEO_AT)) -ge $GEOSITE_EVERY ]; then
     H_GEO_AT=$now
-    geosite_update "$(proxy_config "$act")" || true
+    geosite_update "$CONFIG" || true
   fi
 }
 
@@ -594,19 +551,19 @@ cmd_watch() {
 
 cmd_proxy_check() {
   health_load
-  local act res; act="$(proxy_active)"
-  res="$(proxy_probe "$(proxy_config "$act")")" || true
+  local res
+  res="$(proxy_probe "$CONFIG")" || true
   if [ ! -e "$EXIT_OFF" ] && [ "${res%% *}" = ok ]; then
-    exit_check "$(proxy_config "$act")" || true
+    exit_check "$CONFIG" || true
     H_EXIT_AT="$(date +%s)"
   fi
   health_save
-  printf '{"active":"%s","probe":%s}\n' "$act" "$(json_str "$res")"
+  printf '{"probe":%s}\n' "$(json_str "$res")"
 }
 
 cmd_ip_check() {
   health_load
-  ip_trust "$(proxy_config "$(proxy_active)")" || die "не удалось проверить IP: прокси или сервисы не ответили"
+  ip_trust "$CONFIG" || die "не удалось проверить IP: прокси или сервисы не ответили"
   H_TRUST_AT="$(date +%s)"
   health_save
   jq_ -c . "$TRUST"
@@ -614,18 +571,6 @@ cmd_ip_check() {
 
 cmd_ip_check_direct() {
   trust_eval "" || die "не удалось проверить IP: сервисы проверки не ответили"
-}
-
-cmd_proxy_use() {
-  case "${1:-}" in main|backup) ;; *) die "использование: ctl proxy-use main|backup" ;; esac
-  [ "$1" != backup ] || has_backup || die "запасной прокси не задан"
-  [ "$(proxy_active)" != "$1" ] || { cmd_status; return 0; }
-  health_load
-  switch_proxy "$1" || die "не удалось переключить прокси"
-  ev info proxy_manual "Выход переключён вручную: $(proxy_name "$1" | tr '[:upper:]' '[:lower:]') прокси"
-  H_PROXY=""; H_FAILS=0; H_MAIN_OK=0; H_MAIN_AT="$(date +%s)"; H_EXIT_AT=0
-  health_save
-  cmd_status
 }
 
 # Обрезка файла, в который дописывает другой процесс: launchd открывает журналы на дозапись,
@@ -678,20 +623,20 @@ cmd_logs() {
 }
 
 # --------------------------------------------------------------------- apply
-# render_to <main|backup> <файл>: собрать и проверить конфиг (настройки — в $APPLY_RAW).
+# render_to <файл>: собрать и проверить конфиг (настройки — в $APPLY_RAW).
 render_to() {
   local tmp
   tmp="$(mktemp "$DATA/config.XXXXXX")" || die "mktemp"
   chmod 600 "$tmp"
   if ! printf '%s' "$APPLY_RAW" | jq_ -f "$RENDER" --arg home "$APPLY_HOME" --argjson port "$TERM_PORT" \
-       --arg which "$1" --arg data "$DATA" --arg api_secret "$(api_secret)" > "$tmp"; then
+       --arg data "$DATA" --arg api_secret "$(api_secret)" > "$tmp"; then
     rm -f "$tmp"; die "настройки не прошли проверку"
   fi
   if ! "$SINGBOX" check -c "$tmp" >&2; then
     rm -f "$tmp"; die "sing-box отклонил конфиг"
   fi
-  mv -f "$tmp" "$2" || { rm -f "$tmp"; die "не удалось записать конфиг"; }
-  chown root:wheel "$2"
+  mv -f "$tmp" "$1" || { rm -f "$tmp"; die "не удалось записать конфиг"; }
+  chown root:wheel "$1"
 }
 
 cmd_apply() {
@@ -701,30 +646,44 @@ cmd_apply() {
   settings="$APPLY_HOME/Library/Application Support/Lumen/settings.json"
   # Файл читается с правами пользователя: root не открывает то, что пользователю недоступно.
   APPLY_RAW="$(sudo -u "$SUDO_USER" /bin/cat "$settings")" || die "не удалось прочитать $settings"
-  render_to main "$CONFIG_MAIN"
-  if printf '%s' "$APPLY_RAW" | jq_ -e '((.backup_proxy // {}) | type) == "object" and ((.backup_proxy // {}).server // "") != ""' >/dev/null 2>&1; then
-    render_to backup "$CONFIG_BACKUP"
-  else
-    rm -f "$CONFIG_BACKUP"
-  fi
+  local defer=false
+  [ "${1:-}" != --defer ] || defer=true
+  render_to "$CONFIG.new"
   if printf '%s' "$APPLY_RAW" | jq_ -e '.exit_check == false' >/dev/null 2>&1; then
     : > "$EXIT_OFF"
   else
     rm -f "$EXIT_OFF"
   fi
-  local act; act="$(proxy_active)"
-  echo "$act" > "$PROXY_ACTIVE"
-  ( umask 077; cp -f "$(proxy_config "$act")" "$CONFIG.tmp" ) && mv -f "$CONFIG.tmp" "$CONFIG" || die "не удалось записать конфиг"
-  chown root:wheel "$CONFIG"
+  local f
+  for f in $LEGACY_FILES; do rm -f "$DATA/$f"; done
+  # Конфиг не изменился (например, переключили только проверку IP) — туннель не трогаем:
+  # перезапуск sing-box обрывает открытые соединения.
+  if [ -f "$CONFIG" ] && cmp -s "$CONFIG.new" "$CONFIG"; then
+    rm -f "$CONFIG.new" "$PENDING"
+    echo '{"applied":true,"restarted":false,"pending":false}'
+    return 0
+  fi
+  # Туннель работает, а перезапуск попросили отложить: конфиг ждёт, пользователь решит сам.
+  if [ "$defer" = true ] && singbox_loaded; then
+    mv -f "$CONFIG.new" "$PENDING" || die "не удалось записать конфиг"
+    echo '{"applied":false,"restarted":false,"pending":true}'
+    return 0
+  fi
+  rm -f "$PENDING"
+  mv -f "$CONFIG.new" "$CONFIG" || die "не удалось записать конфиг"
   # Прокси могли поменять: IP выхода проверим заново.
   health_load; H_EXIT_AT=0; H_PROXY=""; H_FAILS=0; health_save
-  if singbox_loaded; then launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true; fi
-  echo '{"applied":true}'
+  local restarted=false
+  if singbox_loaded; then launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true; restarted=true; fi
+  echo "{\"applied\":true,\"restarted\":$restarted,\"pending\":false}"
 }
 
 # --------------------------------------------------------------------- start/stop
 
 cmd_start() {
+  # Отложенный конфиг (ctl apply --defer) вступает в силу при включении туннеля.
+  local restart=false
+  if [ -f "$PENDING" ]; then mv -f "$PENDING" "$CONFIG" && restart=true; fi
   [ -f "$CONFIG" ] || die "конфиг не собран: сначала ctl apply"
   if ! tun_up; then
     local other; other="$(other_vpn_if)"
@@ -734,7 +693,8 @@ cmd_start() {
     cmd_killswitch >/dev/null || die "kill switch не активен: туннель не поднимаю"
   fi
   if singbox_loaded; then
-    launchctl kickstart "system/$LABEL" >/dev/null 2>&1 || true
+    if [ "$restart" = true ]; then launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true
+    else launchctl kickstart "system/$LABEL" >/dev/null 2>&1 || true; fi
   else
     launchctl bootstrap system "$PLIST" || die "launchd не запустил sing-box"
   fi
@@ -761,9 +721,8 @@ cmd_stop() {
 }
 
 cmd_status() {
-  local running=false tun=false active=false other backup=false exit_json=null trust_json=null
+  local running=false tun=false active=false other exit_json=null trust_json=null
   health_load
-  has_backup && backup=true
   [ ! -s "$EXIT_INFO" ] || exit_json="$(jq_ -c . "$EXIT_INFO" 2>/dev/null || echo null)"
   [ -n "$exit_json" ] || exit_json=null
   [ ! -s "$TRUST" ] || trust_json="$(jq_ -c . "$TRUST" 2>/dev/null || echo null)"
@@ -772,13 +731,13 @@ cmd_status() {
   tun_up && tun=true
   [ -e "$ACTIVE" ] && [ "$running" = true ] && active=true
   other="$(other_vpn_if)"
-  printf '{"running":%s,"tun_up":%s,"active":%s,"tun_if":"%s","term_port":%s,"egress_if":%s,"other_vpn_if":%s,"killswitch":%s,"proxy_active":"%s","has_backup":%s,"proxy_state":%s,"exit":%s,"trust":%s,"stats":%s}\n' \
+  printf '{"running":%s,"tun_up":%s,"active":%s,"tun_if":"%s","term_port":%s,"egress_if":%s,"other_vpn_if":%s,"killswitch":%s,"pending":%s,"proxy_state":%s,"exit":%s,"trust":%s,"stats":%s}\n' \
     "$running" "$tun" "$active" "$TUN_IF" "$TERM_PORT" "$(json_str "$(egress_if)")" "$(json_str "$other")" "$(ks_state)" \
-    "$(proxy_active)" "$backup" "$(json_str "$H_PROXY")" "$exit_json" "$trust_json" "$(api_stats)"
+    "$([ -f "$PENDING" ] && echo true || echo false)" "$(json_str "$H_PROXY")" "$exit_json" "$trust_json" "$(api_stats)"
 }
 
 case "${1:-}" in
-  apply) cmd_apply ;;
+  apply) cmd_apply "${2:-}" ;;
   start) cmd_start ;;
   stop) cmd_stop ;;
   status) cmd_status ;;
@@ -788,8 +747,7 @@ case "${1:-}" in
   watch) cmd_watch ;;
   logs) cmd_logs "${2:-}" ;;
   proxy-check) cmd_proxy_check ;;
-  proxy-use) cmd_proxy_use "${2:-}" ;;
   ip-check) cmd_ip_check ;;
   ip-check-direct) cmd_ip_check_direct ;;
-  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off|watch|logs|proxy-check|proxy-use|ip-check|ip-check-direct" ;;
+  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off|watch|logs|proxy-check|ip-check|ip-check-direct" ;;
 esac

@@ -136,6 +136,19 @@ struct IPPage: View {
                 }
             }
 
+            Card {
+                Toggle(isOn: Binding(get: { store.saved.exit_check != false },
+                                     set: { v in store.commit { $0.exit_check = v ? nil : false } })) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Следить за IP выхода").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
+                        Text("Раз в 30 минут Lumen узнаёт IP и страну выхода через прокси (ipinfo.io видит только адрес прокси) и пишет в журнал, если они сменились. Репутация — только по кнопке «Проверить».")
+                            .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .toggleStyle(BrandToggleStyle())
+            }
+
             historyCard
 
             HStack(alignment: .top, spacing: 12) {

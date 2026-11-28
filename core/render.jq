@@ -2,7 +2,6 @@
 # Вход (stdin): settings.json пользователя. Структуру конфига задаёт только этот
 # файл (он принадлежит root); из настроек берутся лишь проверенные значения.
 # Аргументы: --arg home <домашний каталог пользователя>, --argjson port <порт входа терминала>,
-#            --arg which main|backup — какой прокси сделать выходом (по умолчанию основной),
 #            --arg data <каталог ядра> — где лежит geosite-anthropic.srs,
 #            --arg api_secret <32 hex> — включить статистику (Clash API только на 127.0.0.1:20808, с секретом).
 
@@ -45,12 +44,8 @@ def check_proxy($name):
   | if ($p.username // "" | str_ok | not) or ($p.password // "" | str_ok | not)
       then fail("\($name).username/password: строки без управляющих символов") else . end;
 
-# Запасной прокси задан, если у него есть адрес.
-def has_backup: ((.backup_proxy // {}) | type) == "object" and ((.backup_proxy // {}).server // "") != "";
-
 def validate:
   ((.proxy // fail("нет блока proxy")) | check_proxy("proxy")) as $_
-  | (if has_backup then (.backup_proxy | check_proxy("backup_proxy")) else . end) as $_
   | if (.apps // {} | type) != "object" or ((.apps // {}) | [.[]] | all(type == "boolean") | not)
       then fail("apps: ожидается объект с true/false") else . end
   | if ((.extra_process_paths // []) | type) != "array"
@@ -85,13 +80,11 @@ def app_regexes($home):
     ]
   | unique;
 
-($ARGS.named.which // "main") as $which
-| ($ARGS.named.data // "/Library/Application Support/Lumen") as $data
+($ARGS.named.data // "/Library/Application Support/Lumen") as $data
 | ($ARGS.named.api_secret // "") as $api_secret
 | if $api_secret != "" and ($api_secret | test("^[0-9a-f]{32}$") | not) then fail("api_secret: 32 шестнадцатеричных символа") else . end
 | validate
-| if $which == "backup" and (has_backup | not) then fail("запасной прокси не задан") else . end
-| (if $which == "backup" then .backup_proxy else .proxy end) as $p
+| .proxy as $p
 | app_regexes($home) as $apps
 | (.direct_domains // []) as $direct
 | {

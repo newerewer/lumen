@@ -260,7 +260,7 @@ extension Store.Page {
         switch self {
         case .overview: "Обзор"
         case .proxy: "Прокси"
-        case .apps: "Приложения"
+        case .routes: "Маршруты"
         case .killswitch: "Kill switch"
         case .ip: "IP"
         case .journal: "Журнал"
@@ -271,7 +271,7 @@ extension Store.Page {
         switch self {
         case .overview: "house.fill"
         case .proxy: "globe"
-        case .apps: "square.grid.2x2.fill"
+        case .routes: "arrow.triangle.branch"
         case .killswitch: "shield.lefthalf.filled"
         case .ip: "gauge.with.needle.fill"
         case .journal: "list.bullet.rectangle.fill"

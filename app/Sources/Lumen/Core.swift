@@ -58,8 +58,6 @@ struct TunnelSettings: Codable, Equatable {
     var extra_process_paths: [String] = []
     var direct_domains: [String] = []
     var exclude_addresses: [String] = []
-    /// Запасной прокси: на него служба переключается, если основной не отвечает.
-    var backup_proxy: ProxySettings?
     /// false — не узнавать IP и страну выхода (по умолчанию узнаём).
     var exit_check: Bool?
 
@@ -120,14 +118,19 @@ struct CoreStatus: Codable, Equatable {
     var other_vpn_if: String
     var killswitch: KillSwitchState
     // Старое ядро этих полей не присылает.
-    var proxy_active: String?
-    var has_backup: Bool?
+    /// Новые маршруты сохранены, но ждут переподключения туннеля (`ctl apply --defer`).
+    var pending: Bool?
     var proxy_state: String?
     var exit: ExitInfo?
     var trust: IPTrust?
     var stats: CoreStats?
+}
 
-    var onBackup: Bool { proxy_active == "backup" }
+/// Ответ `ctl apply`: применено ли, перезапускался ли туннель, ждёт ли конфиг переподключения.
+struct ApplyResult: Codable {
+    var applied: Bool?
+    var restarted: Bool?
+    var pending: Bool?
 }
 
 // MARK: - Вызов ctl

@@ -5,13 +5,13 @@ import Observation
 @Observable
 final class Store {
     enum Page: String, CaseIterable, Identifiable {
-        case overview, proxy, apps, killswitch, ip, journal, settings
+        case overview, proxy, routes, killswitch, ip, journal, settings
         var id: String { rawValue }
         var title: String {
             switch self {
             case .overview: "Обзор"
             case .proxy: "Прокси"
-            case .apps: "Приложения"
+            case .routes: "Маршруты"
             case .killswitch: "Kill switch"
             case .ip: "Репутация IP"
             case .journal: "Журнал"
@@ -22,7 +22,7 @@ final class Store {
             switch self {
             case .overview: "house"
             case .proxy: "globe"
-            case .apps: "square.grid.2x2"
+            case .routes: "arrow.triangle.branch"
             case .killswitch: "shield.lefthalf.filled"
             case .ip: "gauge.with.needle"
             case .journal: "list.bullet.rectangle"
@@ -219,11 +219,10 @@ final class Store {
         UserDefaults.standard.set(true, forKey: "loginItemDefaultApplied")
     }
 
-    /// Пинг до прокси и до Claude через текущий прокси (основной или запасной).
+    /// Пинг до прокси и до Claude через сохранённый прокси.
     func measurePing() async {
         guard !pinging, !snapshotMode else { return }
-        var proxy = saved.proxy
-        if status?.onBackup == true, let b = saved.backup_proxy { proxy = b }
+        let proxy = saved.proxy
         guard !proxy.server.isEmpty else { return }
         pinging = true
         ping = await Ping.measure(proxy)
@@ -430,6 +429,7 @@ final class Store {
         case "install": "Переустановка ядра"
         case "uninstall": "Удаление ядра"
         case "save": "Сохранение настроек"
+        case "reconnect": "Переподключение туннеля"
         default: "Действие"
         }
     }
@@ -620,9 +620,20 @@ final class Store {
     }
 
     /// Сохранить черновик и, если туннель уже настроен, применить.
-    func save() {
+    /// «Проверить и сохранить» на вкладке «Прокси». Прокси не ответил — сохраняем только после
+    /// вопроса (force). Прокси сменился — туннель переподключается сразу: пользователь сам нажал кнопку.
+    func save(force: Bool = false) {
         let draft = self.draft
+        confirmSaveUnchecked = nil
         perform("save") { [weak self] in
+            if !force {
+                let r = await ProxyProbe.check(draft.proxy)
+                await MainActor.run { self?.lastProbe = r; self?.logProbe(r) }
+                if !r.ok {
+                    await MainActor.run { self?.confirmSaveUnchecked = r.message }
+                    return nil
+                }
+            }
             try draft.save()
             await MainActor.run {
                 self?.saved = draft
@@ -630,8 +641,59 @@ final class Store {
             }
             try await Core.setTerminalEnv(draft.apps.terminal, directDomains: draft.direct_domains)
             guard Core.isInstalled, await Core.canControl() else { return "Сохранено" }
-            try await Core.ctl("apply")
-            return "Сохранено и применено"
+            let out = try await Core.ctl("apply")
+            let r = try? JSONDecoder().decode(ApplyResult.self, from: Data(out.utf8))
+            return r?.restarted == true ? "Сохранено — туннель переподключён" : "Сохранено"
+        }
+    }
+
+    /// Прокси не ответил на проверку перед сохранением: текст ошибки для вопроса «Сохранить всё равно?».
+    var confirmSaveUnchecked: String?
+
+    // MARK: мгновенное применение (маршруты, проверка IP)
+
+    private var commitGen = 0
+    private var commitTask: Task<Void, Never>?
+
+    /// Изменение применяется сразу, без кнопки «Сохранить». Неподтверждённая правка прокси
+    /// (черновик на вкладке «Прокси») при этом не сохраняется. Если новые маршруты требуют
+    /// перезапуска работающего туннеля, ядро его не трогает (`apply --defer`), а «Обзор»
+    /// и «Маршруты» показывают «нужно переподключить».
+    func commit(_ change: (inout TunnelSettings) -> Void) {
+        change(&draft)
+        change(&saved)
+        guard hasSettings, !snapshotMode else { return }
+        commitGen += 1
+        let gen = commitGen
+        let prev = commitTask
+        commitTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))   // серия щелчков — одно применение
+            await prev?.value
+            guard let self, gen == self.commitGen else { return }
+            await self.persistSaved()
+        }
+    }
+
+    private func persistSaved() async {
+        let s = saved
+        do {
+            try s.save()
+            try await Core.setTerminalEnv(s.apps.terminal, directDomains: s.direct_domains)
+            if Core.isInstalled, await Core.canControl() {
+                _ = try await Core.ctl("apply", "--defer")
+            }
+        } catch {
+            self.error = "Не удалось применить: \(error.localizedDescription)"
+            log("bad", "action_failed", "Применение настроек: \(error.localizedDescription)")
+        }
+        await refresh()
+    }
+
+    /// Переподключить туннель, чтобы вступили в силу отложенные маршруты.
+    func reconnect() {
+        perform("reconnect") {
+            _ = try await Core.ctl("apply")
+            return "Туннель переподключён"
         }
     }
 

@@ -113,10 +113,6 @@ enum Diagnostics {
                 items.append(DiagItem(id: "trust", tone: t.tone, title: "Репутация IP: \(score) из 100 — \(t.verdictTitle.lowercased())",
                                       detail: t.verdictDetail))
             }
-            if s.onBackup {
-                items.append(DiagItem(id: "backup", tone: .warn, title: "Работает запасной прокси",
-                                      detail: "Основной не отвечал. Lumen вернётся на него сам, когда он оживёт"))
-            }
         }
         if let s = status, !s.other_vpn_if.isEmpty {
             items.append(DiagItem(id: "vpn", tone: .warn, title: "Трафик держит другой VPN (\(s.other_vpn_if))",

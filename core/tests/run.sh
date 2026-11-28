@@ -124,7 +124,6 @@ sed -e "s|^export PATH=.*|export PATH=\"$B:/usr/bin:/bin:/usr/sbin:/sbin\"|" \
     -e "s|^DATA=.*|DATA=\"$D\"|" \
     -e 's|^\[ "$(id -u)" -eq 0 \].*||' \
     -e 's|^PROBE_EVERY=.*|PROBE_EVERY=0|' \
-    -e 's|^MAIN_RETRY_EVERY=.*|MAIN_RETRY_EVERY=0|' \
     -e 's|^EXIT_EVERY=.*|EXIT_EVERY=0|' \
     -e 's|^GEOSITE_EVERY=.*|GEOSITE_EVERY=86400|' \
     "$CORE/ctl" > "$T/ctl"
@@ -154,11 +153,9 @@ check "тип https отклоняется" '! jq ".proxy.type=\"https\"" "$EX" 
 check "адрес с пробелом отклоняется" '! jq ".proxy.server=\"a b\"" "$EX" | render >/dev/null 2>&1'
 check "управляющий символ в пароле отклоняется" '! jq ".proxy.password=\"a\\u0001b\"" "$EX" | render >/dev/null 2>&1'
 check "порт 0 отклоняется" '! jq ".proxy.port=0" "$EX" | render >/dev/null 2>&1'
-check "кривой запасной прокси отклоняется" '! jq ".backup_proxy={server:\"x y\",port:1}" "$EX" | render >/dev/null 2>&1'
-check "пустой запасной прокси не мешает" 'jq ".backup_proxy={server:\"\",port:0}" "$EX" | render >/dev/null 2>&1'
-check "which=backup без запасного — ошибка" '! render --arg which backup "$EX" >/dev/null 2>&1'
-jq '.backup_proxy={type:"http",server:"198.51.100.20",port:8080}' "$EX" > "$T/s-backup.json"
-check "which=backup берёт запасной" '[ "$(render --arg which backup "$T/s-backup.json" | jq -r ".outbounds[0].server")" = 198.51.100.20 ]'
+jq '.backup_proxy={type:"http",server:"x y",port:8080}' "$EX" > "$T/s-backup.json"
+check "старый запасной прокси в настройках игнорируется" \
+  '[ "$(render "$T/s-backup.json" | jq -r "[.outbounds[] | select(.tag == \"proxy\")] | length, .[0].server")" = "$(printf "1\n203.0.113.10")" ]'
 check "geosite: rule-set подключён и указывает на файл ядра" \
   '[ "$(jq -r ".route.rule_set[0].path" "$T/r1.json")" = "$CORE/geosite-anthropic.srs" ]'
 check "geosite: TCP через прокси, UDP отклоняется" \
@@ -178,21 +175,17 @@ check "терминал выключен — вход term-in закрыт" \
   '[ "$(jq ".apps.terminal=false" "$EX" | render | jq -r ".route.rules[0].action")" = reject ]'
 if [ -n "${SINGBOX:-}" ]; then
   check "sing-box check: основной" '"$SINGBOX" check -c "$T/r1.json"'
-  check "sing-box check: запасной http" 'render --arg which backup "$T/s-backup.json" > "$T/r2.json" && "$SINGBOX" check -c "$T/r2.json"'
 fi
 
 # ------------------------------------------------------------------ apply
-section "apply: конфиги основного и запасного прокси"
+section "apply: конфиг"
 cp "$EX" "$SETTINGS"
-check "apply без запасного" 'ctl apply >/dev/null 2>&1'
-check "есть config.main.json" '[ -f "$D/config.main.json" ]'
-check "нет config.backup.json" '[ ! -f "$D/config.backup.json" ]'
-check "рабочий конфиг = основной" 'cmp -s "$D/config.json" "$D/config.main.json"'
+touch "$D/config.main.json" "$D/config.backup.json" "$D/proxy.active"
+check "apply" 'ctl apply >/dev/null 2>&1'
 check "рабочий конфиг только для root (600)" '[ "$(stat -f %Lp "$D/config.json" 2>/dev/null || stat -c %a "$D/config.json")" = 600 ]'
-jq '.backup_proxy={server:"198.51.100.20",port:1080,username:"bk",password:"p\"a\\\\ s"}' "$EX" > "$SETTINGS"
-check "apply с запасным" 'ctl apply >/dev/null 2>&1'
-check "есть config.backup.json" '[ -f "$D/config.backup.json" ]'
-check "активный — основной" '[ "$(cat "$D/proxy.active")" = main ]'
+check "остатки запасного прокси удалены" '[ ! -e "$D/config.main.json" ] && [ ! -e "$D/config.backup.json" ] && [ ! -e "$D/proxy.active" ]'
+jq '.proxy.username="bk" | .proxy.password="p\"a\\\\ s"' "$EX" > "$SETTINGS"
+check "apply с логином и паролем" 'ctl apply >/dev/null 2>&1'
 jq '.exit_check=false' "$SETTINGS" > "$T/s.json" && cp "$T/s.json" "$SETTINGS"
 ctl apply >/dev/null 2>&1
 check "exit_check=false → exit.off" '[ -e "$D/exit.off" ]'
@@ -235,45 +228,35 @@ sed -i.bak 's/^BOOT=.*/BOOT=1/' "$D/health"; rm -f "$T/st.en" "$T/st.rules"; ctl
 check "перезагрузка: «Mac перезагружен» без ложной тревоги про pf" '[ "$(kinds)" = "boot " ]'
 
 # ------------------------------------------------------------------ прокси
-section "служба: проверка прокси и запасной"
+section "служба: проверка прокси"
 ctl stop >/dev/null; ctl start >/dev/null 2>&1; ctl watch >/dev/null
 clear_events
 ctl watch >/dev/null
 check "прокси в порядке — тишина" '[ -z "$(kinds)" ]'
 check "IP выхода записан" '[ "$(jq -r .ip "$D/exit.json")" = 203.0.113.10 ] && [ "$(jq -r .country "$D/exit.json")" = NL ]'
 check "exit.json только для root" '[ "$(stat -f %Lp "$D/exit.json" 2>/dev/null || stat -c %a "$D/exit.json")" = 600 ]'
-check "логин и пароль дошли до curl без искажений" '[ "$(jq -r . "$T/curl.user")" = "bk:p\"a\\\\ s" ] || [ "$(jq -r . "$T/curl.user")" = "user:secret" ]'
-check "status: IP выхода и активный прокси" \
-  '[ "$(ctl status | jq -r ".exit.ip + \" \" + .proxy_active + \" \" + (.has_backup|tostring)")" = "203.0.113.10 main true" ]'
-echo DE > "$T/st.cc.198.51.100.20"
+check "логин и пароль дошли до curl без искажений" '[ "$(jq -r . "$T/curl.user")" = "bk:p\"a\\\\ s" ]'
+check "status: IP выхода, полей запасного прокси нет" \
+  '[ "$(ctl status | jq -r ".exit.ip + \" \" + ((has(\"proxy_active\") or has(\"has_backup\")) | tostring)")" = "203.0.113.10 false" ]'
+cp "$D/config.json" "$T/config.before"
 touch "$T/st.down.203.0.113.10"
 ctl watch >/dev/null
 check "один провал — ещё не событие" '[ -z "$(kinds)" ]'
 ctl watch >/dev/null
-check "второй провал — переключение на запасной" '[ "$(kinds)" = "proxy_down proxy_failover exit_country " ]'
-check "рабочий конфиг = запасной" 'cmp -s "$D/config.json" "$D/config.backup.json" && [ "$(cat "$D/proxy.active")" = backup ]'
-check "смена страны выхода — сбой" 'jq -r "select(.kind==\"exit_country\").lvl" "$D/events.log" | grep -qx bad'
-check "логин запасного дошёл до curl без искажений" '[ "$(jq -r . "$T/curl.user")" = "bk:p\"a\\\\ s" ]'
-clear_events
+check "второй провал — одно событие, никуда не переключаемся" \
+  '[ "$(kinds)" = "proxy_down " ] && cmp -s "$D/config.json" "$T/config.before" && [ "$(ctl status | jq -r .proxy_state)" = bad ]'
+ctl watch >/dev/null
+check "без повторов" '[ "$(kinds)" = "proxy_down " ]'
 rm -f "$T/st.down.203.0.113.10"
-ctl watch >/dev/null
-check "основной ответил один раз — остаёмся на запасном" '[ "$(cat "$D/proxy.active")" = backup ]'
-ctl watch >/dev/null
-check "основной ответил дважды — возвращаемся" '[ "$(cat "$D/proxy.active")" = main ] && cmp -s "$D/config.json" "$D/config.main.json"'
-check "события возврата" '[ "$(kinds)" = "proxy_back exit_country " ]'
-clear_events
-touch "$T/st.down.203.0.113.10" "$T/st.down.198.51.100.20"
-ctl watch >/dev/null; ctl watch >/dev/null; ctl watch >/dev/null
-check "оба лежат: два события, без повторов" '[ "$(kinds)" = "proxy_down proxy_backup_down " ]'
-rm -f "$T/st.down.203.0.113.10" "$T/st.down.198.51.100.20"
 clear_events
 ctl watch >/dev/null
 check "прокси снова отвечает" '[ "$(kinds)" = "proxy_ok " ]'
-clear_events
-check "proxy-use backup" 'ctl proxy-use backup >/dev/null && [ "$(cat "$D/proxy.active")" = backup ]'
-check "событие ручного переключения" '[ "$(last_kinds 1)" = proxy_manual ]'
-ctl proxy-use main >/dev/null
-check "proxy-use чего попало — ошибка" '! ctl proxy-use other >/dev/null 2>&1'
+check "команды proxy-use больше нет" '! ctl proxy-use main >/dev/null 2>&1'
+echo DE > "$T/st.cc.198.51.100.20"
+jq '.proxy.username="bk" | .proxy.password="p\"a\\\\ s" | .proxy.server="198.51.100.20"' "$EX" > "$SETTINGS"
+ctl apply >/dev/null 2>&1; clear_events; ctl proxy-check >/dev/null
+check "сменили прокси, другая страна выхода — сбой" 'jq -r "select(.kind==\"exit_country\").lvl" "$D/events.log" | grep -qx bad'
+rm -f "$T/st.cc.198.51.100.20"
 check "proxy-check отвечает JSON" '[ "$(ctl proxy-check | jq -r .probe | cut -d" " -f1)" = ok ]'
 printf '{"ip":"203.0.113.10","country":"N\\u0007L","city":"%s","org":"x\\u0000y"}' "$(printf 'a%.0s' $(seq 1 200))" > "$T/st.ipinfo"
 ctl proxy-check >/dev/null
@@ -284,8 +267,7 @@ cp "$D/exit.json" "$T/exit.before"
 ctl proxy-check >/dev/null
 check "кривой IP не принимается" 'cmp -s "$D/exit.json" "$T/exit.before"'
 rm -f "$T/st.ipinfo"
-check "без запасного proxy-use backup — ошибка" \
-  'cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1; ! ctl proxy-use backup >/dev/null 2>&1'
+cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1
 clear_events
 ctl stop >/dev/null
 touch "$T/st.down.203.0.113.10"; ctl watch >/dev/null; ctl watch >/dev/null
@@ -312,7 +294,7 @@ ctl stop >/dev/null
 
 # ------------------------------------------------------------------ репутация IP
 section "служба: репутация IP выхода"
-jq '.backup_proxy={server:"198.51.100.20",port:1080}' "$EX" > "$SETTINGS"; ctl apply >/dev/null 2>&1
+cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1
 ctl start >/dev/null 2>&1; ctl watch >/dev/null
 touch "$T/st.trust_on"
 pc() { printf '{"status":"ok","%s":{"proxy":"%s","type":"%s","risk":%s,"provider":"Test ISP","asn":"AS64500","isocode":"NL"}}' "$1" "$2" "$3" "$4" > "$T/st.pc"; }
@@ -352,7 +334,7 @@ check "status отдаёт репутацию" '[ "$(ctl status | jq -r .trust.v
 check "iptrust.json только для root" '[ "$(stat -f %Lp "$D/iptrust.json" 2>/dev/null || stat -c %a "$D/iptrust.json")" = 600 ]'
 pc 198.51.100.20 no Business 10; ia false false false
 clear_events
-ctl proxy-use backup >/dev/null; ctl watch >/dev/null
+jq '.proxy.server="198.51.100.20"' "$EX" > "$SETTINGS"; ctl apply >/dev/null 2>&1; ctl watch >/dev/null
 check "сменился IP выхода — служба репутацию сама не проверяет" \
   '[ "$(jq -r .ip "$D/iptrust.json")" = 203.0.113.10 ] && ! grep -q ip_trust "$D/events.log"'
 ctl stop >/dev/null
@@ -380,7 +362,35 @@ check "IP с мусором — ошибка" '! ctl ip-check-direct >/dev/null 
 printf 'garbage' > "$T/st.ia"
 check "ip-api молчит — ошибка" '! ctl ip-check-direct >/dev/null 2>&1'
 rm -f "$T/st.trust_on" "$T/curl.direct"
-ctl proxy-use main >/dev/null
+cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1
+
+# ------------------------------------------------------------------ применение без обрыва
+section "apply: туннель перезапускается, только когда нужно"
+cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1; ctl start >/dev/null 2>&1
+pid0="$(cat "$T/st.pid")"
+check "те же настройки — туннель не трогаем" \
+  '[ "$(ctl apply | jq -c "[.restarted, .pending]")" = "[false,false]" ] && [ "$(cat "$T/st.pid")" = "$pid0" ]'
+jq '.exit_check=false' "$EX" > "$SETTINGS"
+check "только проверка IP (--defer) — применено сразу, без перезапуска" \
+  '[ "$(ctl apply --defer | jq -c "[.applied, .pending]")" = "[true,false]" ] && [ -e "$D/exit.off" ] && [ "$(cat "$T/st.pid")" = "$pid0" ]'
+jq '.direct_domains=["intra.example.org"]' "$EX" > "$SETTINGS"
+cp "$D/config.json" "$T/config.before"
+check "маршруты изменились (--defer) — конфиг ждёт, туннель не тронут" \
+  '[ "$(ctl apply --defer | jq .pending)" = true ] && cmp -s "$D/config.json" "$T/config.before" && [ "$(cat "$T/st.pid")" = "$pid0" ]'
+check "status: pending" '[ "$(ctl status | jq .pending)" = true ]'
+check "проверка IP снова включена и без перезапуска" '[ ! -e "$D/exit.off" ]'
+check "ctl apply — перезапуск, ожидание снято" \
+  '[ "$(ctl apply | jq -c "[.restarted, .pending]")" = "[true,false]" ] && [ "$(cat "$T/st.pid")" != "$pid0" ] && [ ! -e "$D/config.pending.json" ] && grep -q intra.example.org "$D/config.json"'
+cp "$EX" "$SETTINGS"; ctl apply --defer >/dev/null
+check "отложено снова" '[ -e "$D/config.pending.json" ]'
+ctl stop >/dev/null
+check "start подхватывает отложенный конфиг" \
+  'ctl start >/dev/null 2>&1 && [ ! -e "$D/config.pending.json" ] && ! grep -q intra.example.org "$D/config.json"'
+ctl stop >/dev/null
+jq '.direct_domains=["intra.example.org"]' "$EX" > "$SETTINGS"
+check "туннель выключен — --defer применяет сразу" \
+  '[ "$(ctl apply --defer | jq -c "[.applied, .pending]")" = "[true,false]" ] && grep -q intra.example.org "$D/config.json"'
+cp "$EX" "$SETTINGS"; ctl apply >/dev/null 2>&1
 
 # ------------------------------------------------------------------ база доменов
 section "служба: обновление базы доменов Anthropic"

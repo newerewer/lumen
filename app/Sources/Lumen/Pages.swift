@@ -66,13 +66,10 @@ struct OverviewPage: View {
     @ViewBuilder private func details(_ state: Store.TunnelState) -> some View {
         VStack(spacing: 14) {
             if let u = store.update { UpdateBanner(release: u) }
-            if state == .on, let s = store.status, s.proxy_state == "bad" {
-                Banner(tone: .bad, text: s.onBackup || s.has_backup != true
-                       ? "Прокси не отвечает. Запросы к Anthropic и приложения из списка сейчас никуда не уходят — подробности в «Журнале»."
-                       : "Основной прокси не отвечает, запасной тоже. Подробности в «Журнале».")
-            } else if state == .on, store.status?.onBackup == true {
-                Banner(tone: .warn, text: "Основной прокси не отвечал — работает запасной, IP выхода другой. Lumen вернётся на основной сам.")
+            if state == .on, store.status?.proxy_state == "bad" {
+                Banner(tone: .bad, text: "Прокси не отвечает. Claude и программы из «Маршрутов» сейчас не работают: трафик заблокирован, ваш настоящий IP не используется. Подробности в «Журнале».")
             }
+            ReconnectBanner()
             if state == .blockedByVPN, let i = store.status?.other_vpn_if {
                 Banner(tone: .warn, text: "Трафик держит другой VPN (интерфейс \(i), например Happ). Выключите его сами — Lumen его не трогает. Kill switch для Anthropic работает и с ним.")
             }
@@ -105,7 +102,7 @@ struct OverviewPage: View {
                         tone: store.killSwitchOn ? .ok : (store.killSwitchWanted ? .bad : .warn)) { store.page = .killswitch }
                 RowDivider()
                 InfoRow(icon: "square.grid.2x2", title: "Через прокси", value: appsCountText,
-                        tone: state == .on ? .ok : .idle) { store.page = .apps }
+                        tone: state == .on ? .ok : .idle) { store.page = .routes }
                 RowDivider()
                 InfoRow(icon: "list.bullet.rectangle", title: "Журнал", value: store.journalShort,
                         tone: store.journalTone) { store.page = .journal }
@@ -166,9 +163,6 @@ struct OverviewPage: View {
 
     private var proxyValue: String {
         guard !store.saved.proxy.server.isEmpty else { return "не указан" }
-        if store.status?.onBackup == true, let b = store.saved.backup_proxy {
-            return "Запасной · " + b.type.title + " · " + b.server + ":" + String(b.port)
-        }
         var v = store.saved.proxy.type.title + " · " + store.saved.proxy.server + ":" + String(store.saved.proxy.port)
         if let ms = store.lastProbe?.millis { v += "  ·  \(ms) мс" }
         return v
@@ -192,7 +186,6 @@ struct OverviewPage: View {
     private var proxyTone: Tone {
         if let s = store.status, s.tun_up {
             if s.proxy_state == "bad" { return .bad }
-            if s.onBackup { return .warn }
             if s.proxy_state == "ok" { return .ok }
         }
         return store.lastProbe.map { $0.ok ? .ok : .bad } ?? .idle
@@ -246,245 +239,6 @@ struct AppsPreview: View {
     }
 }
 
-// MARK: - Прокси: форма в стиле системных настроек
-
-struct ProxyPage: View {
-    @Environment(Store.self) private var store
-    @State private var paste = ""
-    @State private var showPassword = false
-    @State private var backupPaste = ""
-    @State private var backupProbe: ProxyProbe.Result?
-    @State private var backupProbing = false
-
-    var body: some View {
-        @Bindable var store = store
-        VStack(alignment: .leading, spacing: 22) {
-            PageHeader(title: "Прокси", subtitle: "SOCKS5- или HTTP-прокси, через который идут Anthropic и выбранные приложения")
-
-            Columns {
-            FormSection(title: "Быстрая вставка",
-                        footer: "Подходят socks5:// и http://логин:пароль@хост:порт (https:// — это тот же HTTP-прокси), а также логин:пароль@хост:порт и хост:порт:логин:пароль — для строки без схемы тип берётся из переключателя ниже.") {
-                FormRow(label: "Строка") {
-                    InputField("socks5:// или http://логин:пароль@хост:порт", text: $paste).formField().onSubmit(applyPaste)
-                    Button("Разобрать", action: applyPaste).buttonStyle(SecondaryButtonStyle())
-                        .disabled(paste.isEmpty)
-                }
-            }
-
-            FormSection(title: "Сервер") {
-                FormRow(label: "Тип") {
-                    ProxyTypePicker(selection: $store.draft.proxy.type)
-                    Spacer()
-                }
-                RowDivider(inset: 14)
-                FormRow(label: "Адрес") {
-                    InputField("203.0.113.10", text: $store.draft.proxy.server).formField()
-                }
-                RowDivider(inset: 14)
-                FormRow(label: "Порт") {
-                    TextField("", value: $store.draft.proxy.port, format: .number.grouping(.never))
-                        .formField().frame(width: 110)
-                    Spacer()
-                }
-            }
-
-            backupSection
-
-            } right: {
-            FormSection(title: "Вход", footer: "Пароль хранится в файле настроек, доступном только вам.") {
-                FormRow(label: "Логин") {
-                    InputField("необязательно", text: $store.draft.proxy.username).formField()
-                }
-                RowDivider(inset: 14)
-                FormRow(label: "Пароль") {
-                    Group {
-                        if showPassword { TextField("", text: $store.draft.proxy.password) }
-                        else { SecureField("", text: $store.draft.proxy.password) }
-                    }
-                    .formField()
-                    Button { showPassword.toggle() } label: { Image(systemName: showPassword ? "eye.slash" : "eye") }
-                        .buttonStyle(IconButtonStyle())
-                }
-            }
-
-            FormSection(title: "Проверка",
-                        footer: "Lumen подключается к прокси и просит соединение с api.anthropic.com:443. Сторонние сервисы не используются.") {
-                HStack(spacing: 10) {
-                    if let p = store.lastProbe {
-                        Image(systemName: p.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundStyle(p.ok ? Palette.ok : Palette.loss)
-                        Text(p.ok ? "Прокси отвечает" + (p.millis.map { " · \($0) мс" } ?? "") : p.message)
-                            .font(.system(size: 13)).foregroundStyle(Palette.silver)
-                    } else {
-                        Text("Ещё не проверялся").font(.system(size: 13)).foregroundStyle(Palette.silverFaint)
-                    }
-                    Spacer()
-                    Button(store.busy == "probe" ? "Проверяю…" : "Проверить") { store.probe() }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .disabled(store.busy != nil || store.draft.proxy.server.isEmpty)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 10)
-            }
-
-            }
-            HStack {
-                Spacer()
-                if store.isDirty {
-                    Button("Отменить") { store.revert() }.buttonStyle(SecondaryButtonStyle(tint: Palette.silverDim))
-                }
-                Button(store.busy == "save" ? "Сохраняю…" : "Сохранить") { store.save() }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(store.busy != nil || !store.isDirty || store.draft.proxy.server.isEmpty)
-            }
-        }
-    }
-
-    private var backupSection: some View {
-        FormSection(title: "Запасной прокси",
-                    footer: "Необязательно. Если основной не отвечает около минуты, Lumen переключится на запасной, а когда основной оживёт — вернётся. IP выхода при этом меняется.") {
-            if let b = store.draft.backup_proxy {
-                FormRow(label: "Прокси") {
-                    Text(Self.label(b))
-                        .font(.system(size: 13, design: .monospaced)).foregroundStyle(Palette.fg)
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    Button("Убрать") { store.draft.backup_proxy = nil; backupProbe = nil }
-                        .buttonStyle(SecondaryButtonStyle(tint: Palette.loss))
-                }
-                RowDivider(inset: 14)
-                HStack(spacing: 10) {
-                    if let p = backupProbe {
-                        Image(systemName: p.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                            .foregroundStyle(p.ok ? Palette.ok : Palette.loss)
-                        Text(p.ok ? "Отвечает" + (p.millis.map { " · \($0) мс" } ?? "") : p.message)
-                            .font(.system(size: 13)).foregroundStyle(Palette.silver)
-                    } else {
-                        Text("Ещё не проверялся").font(.system(size: 13)).foregroundStyle(Palette.silverFaint)
-                    }
-                    Spacer()
-                    Button(backupProbing ? "Проверяю…" : "Проверить") {
-                        backupProbing = true
-                        Task {
-                            backupProbe = await ProxyProbe.check(b)
-                            backupProbing = false
-                        }
-                    }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(backupProbing)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 10)
-            } else {
-                FormRow(label: "Строка") {
-                    InputField("socks5:// или http://логин:пароль@хост:порт", text: $backupPaste).formField()
-                        .onSubmit(applyBackup)
-                    Button("Добавить", action: applyBackup).buttonStyle(SecondaryButtonStyle())
-                        .disabled(backupPaste.isEmpty)
-                }
-            }
-        }
-    }
-
-    private static func label(_ b: ProxySettings) -> String {
-        var s = b.type.title + " · " + b.server + ":" + String(b.port)
-        if !b.username.isEmpty { s += " · " + b.username }
-        return s
-    }
-
-    private func applyBackup() {
-        guard let p = ProxyParser.parse(backupPaste, defaultType: store.draft.proxy.type) else {
-            store.error = "Не удалось разобрать строку запасного прокси"
-            return
-        }
-        store.draft.backup_proxy = p
-        backupPaste = ""
-        backupProbe = nil
-        store.error = nil
-    }
-
-    private func applyPaste() {
-        guard let p = ProxyParser.parse(paste, defaultType: store.draft.proxy.type) else {
-            store.error = "Не удалось разобрать строку. Формат: socks5:// или http://логин:пароль@хост:порт"
-            return
-        }
-        store.draft.proxy = p
-        paste = ""
-        store.error = nil
-    }
-}
-
-// MARK: - Приложения
-
-struct AppsPage: View {
-    @Environment(Store.self) private var store
-
-    var body: some View {
-        @Bindable var store = store
-        VStack(alignment: .leading, spacing: 20) {
-            PageHeader(title: "Приложения", subtitle: "Их трафик идёт только через прокси. Остальные программы — напрямую")
-
-            Columns {
-            Card(padding: 0) {
-                AppRow(icon: .app("/Applications/Visual Studio Code.app"), title: "Visual Studio Code",
-                       detail: "Всё приложение, включая расширения и Copilot", isOn: $store.draft.apps.vscode)
-                CardDivider()
-                AppRow(icon: .app("/Applications/Visual Studio Code.app"), title: "Claude Code для VS Code",
-                       detail: "Только расширение Anthropic", isOn: $store.draft.apps.claude_code_vscode)
-                CardDivider()
-                AppRow(icon: .app("/Applications/Claude.app"), title: "Claude Desktop",
-                       detail: "Включая режим Code (claude-code-vm)", isOn: $store.draft.apps.claude_desktop)
-                CardDivider()
-                AppRow(icon: .symbol("chevron.left.forwardslash.chevron.right"), title: "Claude Code CLI",
-                       detail: "~/.local/share/claude", isOn: $store.draft.apps.claude_code_cli)
-                CardDivider()
-                AppRow(icon: .app("/System/Applications/Utilities/Terminal.app"), title: "Терминал",
-                       detail: "Всё, что запущено из zsh: git, curl, node, claude", isOn: $store.draft.apps.terminal)
-            }
-
-            } right: {
-            Card {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("Другие программы").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.fg)
-                        Spacer()
-                        Button("Добавить…", action: pickApp).buttonStyle(SecondaryButtonStyle())
-                    }
-                    if store.draft.extra_process_paths.isEmpty {
-                        Text("Пусто. Добавьте .app или исполняемый файл — его процессы пойдут через прокси.")
-                            .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
-                    }
-                    ForEach(store.draft.extra_process_paths, id: \.self) { path in
-                        HStack(spacing: 10) {
-                            ProgramIcon(icon: .app(path)).frame(width: 22, height: 22)
-                            Text(path).font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Palette.silver)
-                                .lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Button { store.draft.extra_process_paths.removeAll { $0 == path } } label: {
-                                Image(systemName: "xmark")
-                            }
-                            .buttonStyle(IconButtonStyle())
-                        }
-                    }
-                }
-            }
-
-            }
-            SaveBar()
-        }
-    }
-
-    private func pickApp() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        var path = url.resolvingSymlinksInPath().path
-        if url.pathExtension == "app" { path += "/" }
-        if !store.draft.extra_process_paths.contains(path) { store.draft.extra_process_paths.append(path) }
-    }
-}
-
 enum ProgramIconKind { case app(String), symbol(String) }
 
 struct ProgramIcon: View {
@@ -525,25 +279,6 @@ struct AppRow: View {
         }
         .toggleStyle(BrandToggleStyle())
         .padding(.horizontal, 20).padding(.vertical, 14)
-    }
-}
-
-struct SaveBar: View {
-    @Environment(Store.self) private var store
-    var body: some View {
-        if store.isDirty {
-            HStack {
-                Text("Есть несохранённые изменения").font(.system(size: 13)).foregroundStyle(Palette.silverDim)
-                Spacer()
-                Button("Отменить") { store.revert() }.buttonStyle(SecondaryButtonStyle(tint: Palette.silverDim))
-                Button(store.busy == "save" ? "Сохраняю…" : "Сохранить и применить") { store.save() }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(store.busy != nil || store.draft.proxy.server.isEmpty)
-            }
-            .padding(14)
-            .background(Palette.surface2, in: RoundedRectangle(cornerRadius: Radius.card))
-            .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Palette.borderStrong))
-        }
     }
 }
 
@@ -630,158 +365,5 @@ struct KillSwitchPage: View {
                 Banner(tone: .bad, text: e)
             }
         }
-    }
-}
-
-// MARK: - Настройки
-
-struct SettingsPage: View {
-    @Environment(Store.self) private var store
-    @State private var newDomain = ""
-    @State private var newAddress = ""
-    @State private var confirmUninstall = false
-    @AppStorage("theme") private var theme: ThemeChoice = .system
-
-    var body: some View {
-        @Bindable var store = store
-        VStack(alignment: .leading, spacing: 20) {
-            PageHeader(title: "Настройки")
-
-            AboutCard()
-
-            Card {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Запуск").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.fg)
-                    Toggle(isOn: Binding(get: { store.launchAtLogin }, set: { store.setLaunchAtLogin($0) })) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Запускать Lumen при входе в систему").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
-                            Text("Lumen будет в строке меню сразу после включения Mac")
-                                .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .toggleStyle(BrandToggleStyle())
-                    CardDivider()
-                    Toggle(isOn: Binding(get: { store.autoConnect }, set: { store.setAutoConnect($0) })) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Включать туннель при запуске Lumen").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
-                            Text("Без пароля. Если включён другой VPN — подождёт, пока его выключат. Выключили туннель кнопкой — до следующего запуска Lumen он сам не включится")
-                                .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .toggleStyle(BrandToggleStyle())
-                }
-            }
-
-            Columns {
-            FormSection(title: "Оформление") {
-                FormRow(label: "Тема") {
-                    Spacer()
-                    ThemePicker(selection: $theme)
-                }
-            }
-
-            Card {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Напрямую, мимо прокси").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.fg)
-                    Text("Домены (с поддоменами), например корпоративные. Anthropic сюда добавить нельзя — он всегда через прокси.")
-                        .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
-                    ListEditor(items: $store.draft.direct_domains, input: $newDomain, placeholder: "corp.example.com")
-                }
-            }
-
-            Card {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Не заворачивать в туннель").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.fg)
-                    Text("Адреса в формате CIDR, например сервер корпоративного IPSec, чтобы его VPN не обрывался.")
-                        .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
-                    ListEditor(items: $store.draft.exclude_addresses, input: $newAddress, placeholder: "203.0.113.5/32")
-                }
-            }
-
-            SaveBar()
-
-            } right: {
-            Card {
-                VStack(alignment: .leading, spacing: 14) {
-                    Toggle(isOn: Binding(get: { store.draft.exit_check != false },
-                                         set: { store.draft.exit_check = $0 ? nil : false })) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Проверять IP выхода").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.fg)
-                            Text("Раз в 30 минут через ваш прокси к ipinfo.io — сервис видит только адрес прокси. Смена страны попадёт в журнал. Репутация IP проверяется только по кнопке во вкладке «IP»")
-                                .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint).fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .toggleStyle(BrandToggleStyle())
-                }
-            }
-
-            Card {
-                VStack(alignment: .leading, spacing: 14) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Ядро").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.fg)
-                            Text(store.coreInstalled ? "sing-box и kill switch установлены" : "установится при первом подключении")
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(store.coreInstalled ? Palette.ok : Palette.silverDim)
-                        }
-                        Spacer()
-                        if store.coreInstalled {
-                            Button(store.busy == "install" ? "Устанавливаю…" : "Переустановить") { store.reinstallCore() }
-                                .buttonStyle(SecondaryButtonStyle())
-                                .disabled(store.busy != nil)
-                        }
-                    }
-                    Text("Ставится автоматически при первом «Подключить» (один раз нужен пароль администратора): служба kill switch, правило sudo только для команды управления ядром и копия sing-box из приложения. Happ не трогается.")
-                        .font(.system(size: 12.5)).foregroundStyle(Palette.silverFaint)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if store.coreInstalled {
-                        CardDivider()
-                        HStack {
-                            Text("Удаление снимает и kill switch").font(.system(size: 12.5)).foregroundStyle(Palette.silverDim)
-                            Spacer()
-                            Button("Удалить ядро") { confirmUninstall = true }
-                                .buttonStyle(SecondaryButtonStyle(tint: Palette.loss))
-                                .disabled(store.busy != nil)
-                        }
-                    }
-                }
-            }
-            }
-        }
-        .confirmationDialog("Удалить ядро и выключить kill switch?", isPresented: $confirmUninstall) {
-            Button("Удалить", role: .destructive) { store.uninstallCore() }
-        } message: {
-            Text("После этого запросы к Anthropic смогут уходить напрямую с вашего IP.")
-        }
-    }
-}
-
-struct ListEditor: View {
-    @Binding var items: [String]
-    @Binding var input: String
-    var placeholder: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(items, id: \.self) { item in
-                HStack {
-                    Text(item).font(.system(size: 13, design: .monospaced)).foregroundStyle(Palette.silver)
-                    Spacer()
-                    Button { items.removeAll { $0 == item } } label: { Image(systemName: "xmark") }
-                        .buttonStyle(IconButtonStyle())
-                }
-            }
-            HStack(spacing: 10) {
-                InputField(placeholder, text: $input).field(mono: true).onSubmit(add)
-                Button("Добавить", action: add).buttonStyle(SecondaryButtonStyle()).disabled(input.isEmpty)
-            }
-        }
-    }
-
-    private func add() {
-        let v = input.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !v.isEmpty, !items.contains(v) else { return }
-        items.append(v)
-        input = ""
     }
 }
