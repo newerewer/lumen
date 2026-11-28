@@ -89,6 +89,18 @@ enum Snapshot {
             store.coreInstalled = true
             render(store, name, out)
         }
+        do {
+            var noProxy = settings
+            noProxy.proxy = ProxySettings()
+            let store = Store(preview: noProxy)
+            store.page = .ip
+            store.coreInstalled = false
+            var t = trust
+            t.ip = "192.0.2.33"; t.via = "direct"; t.country = "RU"; t.seen_by_claude = false
+            t.restricted = true; t.score = 0; t.verdict = "bad"; t.sources = ["proxycheck.io", "ip-api.com"]
+            store.directTrust = t
+            render(store, "ip-direct", out)
+        }
         exit(0)
     }
 

@@ -16,6 +16,9 @@
 #   ctl proxy-use main|backup   переключить выход на основной или запасной прокси
 #   ctl ip-check        оценить репутацию IP выхода (claude.ai, proxycheck.io, ip-api.com — через прокси);
 #                       только по кнопке, туннель для этого не нужен: curl идёт прямо в прокси
+#   ctl ip-check-direct оценить текущий IP без прокси (когда прокси не указан). Root не нужен:
+#                       ничего не пишет, только печатает JSON. claude.ai не спрашиваем — Anthropic
+#                       не должен видеть настоящий IP
 #   (ctl status отдаёт и счётчики трафика sing-box — из его Clash API на 127.0.0.1:20808)
 set -u
 set -o pipefail
@@ -61,7 +64,7 @@ API_SECRET="$DATA/api.secret"  # секрет Clash API: только root
 ANTH_IPS="160.79.104.0/21 153.61.208.0/20 153.61.224.0/22 2607:6bc0::/48"
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
-[ "$(id -u)" -eq 0 ] || die "ctl должен выполняться от root (через sudo)"
+[ "$(id -u)" -eq 0 ] || [ "${1:-}" = ip-check-direct ] || die "ctl должен выполняться от root (через sudo)"
 
 jq_() { HOME=/var/empty /usr/bin/jq "$@"; }
 json_str() { jq_ -Rn --arg s "$1" '$s'; }
@@ -237,21 +240,30 @@ exit_check() {
 #   ip-api.com — признаки «хостинг», «прокси», «мобильный».
 # Оценку считаем сами (jq ниже): от 100 минус риск, минус хостинг и метки прокси;
 # страна, где Claude недоступен, или Tor — сразу 0. Ответы сервисов не доверяем: только ожидаемые значения.
-ip_trust() {
-  local cfg=$1 trace ip loc pc ia old_ip old_score
-  trace="$(via_proxy "$cfg" https://claude.ai/cdn-cgi/trace 2>/dev/null)" || trace=""
-  ip="$(printf '%s\n' "$trace" | sed -n 's/^ip=//p' | head -1)"
-  loc="$(printf '%s\n' "$trace" | sed -n 's/^loc=//p' | head -1)"
-  case "$ip" in ""|*[!0-9A-Fa-f.:]*) ip="$(jq_ -r '.ip // ""' "$EXIT_INFO" 2>/dev/null)"; loc="" ;; esac
+# trust_eval <конфиг | пусто>: оценка в JSON на stdout. Пустой конфиг — без прокси, с текущего IP:
+# тогда claude.ai не спрашиваем, а IP берём из ответа ip-api.com.
+trust_eval() {
+  local cfg=$1 via=proxy trace="" ip="" loc="" pc ia
+  trust_get() {
+    if [ -n "$cfg" ]; then via_proxy "$cfg" "$1"; else curl -q -sS --max-time 10 "$1" </dev/null; fi
+  }
+  if [ -n "$cfg" ]; then
+    trace="$(trust_get https://claude.ai/cdn-cgi/trace 2>/dev/null)" || trace=""
+    ip="$(printf '%s\n' "$trace" | sed -n 's/^ip=//p' | head -1)"
+    loc="$(printf '%s\n' "$trace" | sed -n 's/^loc=//p' | head -1)"
+    case "$ip" in ""|*[!0-9A-Fa-f.:]*) ip="$(jq_ -r '.ip // ""' "$EXIT_INFO" 2>/dev/null)"; loc="" ;; esac
+  else
+    via=direct
+    ia="$(trust_get "http://ip-api.com/json/?fields=status,query,countryCode,isp,as,mobile,proxy,hosting" 2>/dev/null)" || ia=""
+    ip="$(printf '%s' "$ia" | jq_ -r 'if type == "object" and (.query | type) == "string" then .query else empty end' 2>/dev/null)" || ip=""
+  fi
   case "$ip" in ""|*[!0-9A-Fa-f.:]*) return 1 ;; esac
+  case "$ip" in *.*|*:*) ;; *) return 1 ;; esac
   case "$loc" in [A-Z][A-Z]) ;; *) loc="" ;; esac
-  pc="$(via_proxy "$cfg" "https://proxycheck.io/v2/$ip?vpn=1&risk=1&asn=1" 2>/dev/null)" || pc=""
-  ia="$(via_proxy "$cfg" "http://ip-api.com/json/$ip?fields=status,countryCode,isp,as,mobile,proxy,hosting" 2>/dev/null)" || ia=""
-  old_ip="$(jq_ -r '.ip // ""' "$TRUST" 2>/dev/null)"
-  old_score="$(jq_ -r '.score // ""' "$TRUST" 2>/dev/null)"
-  local out
-  out="$(jq_ -cn --arg ip "$ip" --arg loc "$loc" --arg pc "$pc" --arg ia "$ia" --arg blocked "$CLAUDE_BLOCKED_CC" \
-    --argjson t "$(date +%s)" '
+  pc="$(trust_get "https://proxycheck.io/v2/$ip?vpn=1&risk=1&asn=1" 2>/dev/null)" || pc=""
+  [ "$via" = direct ] || ia="$(trust_get "http://ip-api.com/json/$ip?fields=status,countryCode,isp,as,mobile,proxy,hosting" 2>/dev/null)" || ia=""
+  jq_ -cn --arg ip "$ip" --arg loc "$loc" --arg pc "$pc" --arg ia "$ia" --arg blocked "$CLAUDE_BLOCKED_CC" \
+    --arg via "$via" --argjson t "$(date +%s)" '
     def clean($n): if type == "string" then (explode | map(select(. >= 32 and . != 127)) | implode | .[0:$n]) else "" end;
     def yesno: if . == true or . == "yes" then true elif . == false or . == "no" then false else null end;
     ($pc | fromjson? // {}) as $p0 | (if ($p0 | type) == "object" then ($p0[$ip] // {}) else {} end) as $p
@@ -281,7 +293,7 @@ ip_trust() {
             | if . < 0 then 0 elif . > 100 then 100 else . end
        end) as $score
     | {
-        t: $t, ip: $ip, country: $cc, seen_by_claude: ($loc != ""),
+        t: $t, ip: $ip, via: $via, country: $cc, seen_by_claude: ($loc != ""),
         type: (if $ia_mobile == true then "mobile" elif $pt == "residential" then "residential"
                elif $pt == "wireless" then "mobile" elif $hosting then "hosting"
                elif $pt == "business" then "business" else (if $pt == "" then "" else "other" end) end),
@@ -296,8 +308,16 @@ ip_trust() {
         sources: ([(if $loc != "" then "claude.ai" else empty end),
                    (if $risk != null then "proxycheck.io" else empty end),
                    (if $ia_hosting != null then "ip-api.com" else empty end)])
-      }')" || return 1
+      }'
+}
+
+ip_trust() {
+  local cfg=$1 out ip old_ip old_score
+  old_ip="$(jq_ -r '.ip // ""' "$TRUST" 2>/dev/null)"
+  old_score="$(jq_ -r '.score // ""' "$TRUST" 2>/dev/null)"
+  out="$(trust_eval "$cfg")" || return 1
   [ -n "$out" ] || return 1
+  ip="$(printf '%s' "$out" | jq_ -r .ip)"
   ( umask 077; printf '%s\n' "$out" > "$TRUST.tmp" ) && mv -f "$TRUST.tmp" "$TRUST"
   local score verdict cc
   score="$(printf '%s' "$out" | jq_ -r '.score // ""')"
@@ -592,6 +612,10 @@ cmd_ip_check() {
   jq_ -c . "$TRUST"
 }
 
+cmd_ip_check_direct() {
+  trust_eval "" || die "не удалось проверить IP: сервисы проверки не ответили"
+}
+
 cmd_proxy_use() {
   case "${1:-}" in main|backup) ;; *) die "использование: ctl proxy-use main|backup" ;; esac
   [ "$1" != backup ] || has_backup || die "запасной прокси не задан"
@@ -766,5 +790,6 @@ case "${1:-}" in
   proxy-check) cmd_proxy_check ;;
   proxy-use) cmd_proxy_use "${2:-}" ;;
   ip-check) cmd_ip_check ;;
-  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off|watch|logs|proxy-check|proxy-use|ip-check" ;;
+  ip-check-direct) cmd_ip_check_direct ;;
+  *) die "использование: ctl apply|start|stop|status|killswitch|killswitch-on|killswitch-off|watch|logs|proxy-check|proxy-use|ip-check|ip-check-direct" ;;
 esac

@@ -5,6 +5,7 @@ import SwiftUI
 struct IPTrust: Codable, Equatable {
     var t: Double
     var ip: String
+    var via: String?          // "proxy" | "direct" (без прокси, с текущего IP)
     var country: String
     var seen_by_claude: Bool
     var type: String
@@ -41,7 +42,10 @@ struct IPTrust: Codable, Equatable {
     }
 
     var verdictDetail: String {
-        switch verdict {
+        if via == "direct", verdict == "suspicious" || verdict == "bad" {
+            return "С этого адреса Claude лучше не пользоваться — укажите прокси во вкладке «Прокси»."
+        }
+        return switch verdict {
         case "clean": "Адрес выглядит как обычный пользователь — с ним проблем быть не должно."
         case "ok": "В целом нормально, но иногда возможны дополнительные проверки."
         case "suspicious": "Высокий шанс капчи, проверок и ограничений. Лучше сменить прокси."
@@ -62,12 +66,14 @@ struct IPTrust: Codable, Equatable {
     }
 
     var proxyMarks: Int { [proxy_proxycheck, proxy_ipapi].filter { $0 == true }.count }
+    var direct: Bool { via == "direct" }
 }
 
 struct IPPage: View {
     @Environment(Store.self) private var store
 
-    private var trust: IPTrust? { store.status?.trust }
+    /// С прокси — результат ядра (через прокси); без прокси — проверка текущего IP напрямую.
+    private var trust: IPTrust? { proxySet ? store.status?.trust : store.directTrust }
     private var proxySet: Bool { !store.saved.proxy.server.isEmpty }
 
     var body: some View {
@@ -86,11 +92,11 @@ struct IPPage: View {
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(store.ipChecking || !proxySet)
+                .disabled(store.ipChecking)
             }
 
             if !proxySet {
-                Banner(tone: .warn, text: "Сначала укажите прокси во вкладке «Прокси».")
+                Banner(tone: .idle, text: "Прокси не указан — проверяется ваш текущий IP, напрямую. claude.ai при этом не спрашиваем, чтобы Anthropic не увидел ваш адрес.")
             } else if let t = trust, let exit = store.status?.exit, exit.ip != t.ip {
                 Banner(tone: .warn, text: "IP выхода сменился после проверки — нажмите «Проверить», чтобы оценить новый.")
             }
@@ -100,7 +106,7 @@ struct IPPage: View {
                     Card { TrustGauge(trust: t) }
                 } right: {
                     InfoList {
-                        InfoRow(icon: "eye", title: t.seen_by_claude ? "Claude видит" : "IP выхода",
+                        InfoRow(icon: "eye", title: t.direct ? "Ваш IP" : (t.seen_by_claude ? "Claude видит" : "IP выхода"),
                                 value: (t.country.isEmpty ? "" : "\(Country.flag(t.country)) \(Country.name(t.country)) · ") + t.ip,
                                 tone: t.restricted ? .bad : .ok)
                         RowDivider()
@@ -133,7 +139,7 @@ struct IPPage: View {
             historyCard
 
             HStack(alignment: .top, spacing: 12) {
-                Text("Источники: claude.ai (какой IP видит Claude), proxycheck.io и ip-api.com (репутация). Проверка — только по кнопке, с туннелем и без: запросы всегда идут через ваш прокси, сервисы видят только его адрес.")
+                Text("Источники: claude.ai (какой IP видит Claude), proxycheck.io и ip-api.com (репутация). Проверка — только по кнопке, с туннелем и без. Если прокси указан, запросы идут через него и сервисы видят только его адрес; если нет — проверяется ваш текущий IP.")
                     .font(.system(size: 12)).foregroundStyle(Palette.silverFaint)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
@@ -178,7 +184,9 @@ struct IPPage: View {
         if let r = t.risk {
             out.append((r < 34 ? .ok : (r < 67 ? .warn : .bad), "Риск по proxycheck.io: \(r) из 100", nil))
         }
-        if !t.seen_by_claude {
+        if t.direct {
+            out.append((.idle, "Проверено без прокси", "Это ваш настоящий IP. claude.ai не спрашивали — страна по proxycheck.io и ip-api.com"))
+        } else if !t.seen_by_claude {
             out.append((.idle, "claude.ai не ответил", "IP взят из ipinfo.io — обычно тот же, что видит Claude"))
         }
         return out

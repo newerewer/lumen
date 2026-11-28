@@ -173,6 +173,18 @@ enum Core {
         }
     }
 
+    /// Проверка текущего IP без прокси: ctl из самого приложения, без root и без установленного ядра.
+    static func ipCheckDirect() async throws -> IPTrust {
+        guard let core = bundledCore else { throw Failure(message: "В приложении нет файлов ядра (Resources/core)") }
+        let r = await run("/bin/bash", [core.appendingPathComponent("ctl").path, "ip-check-direct"])
+        guard r.status == 0, let data = r.stdout.data(using: .utf8),
+              let t = try? JSONDecoder().decode(IPTrust.self, from: data) else {
+            let msg = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw Failure(message: msg.isEmpty ? "Сервисы проверки не ответили" : msg)
+        }
+        return t
+    }
+
     /// `sudo -n ctl <cmd>`: без пароля, правило в /etc/sudoers.d ставит install.sh.
     @discardableResult
     static func ctl(_ command: String, _ args: String...) async throws -> String {

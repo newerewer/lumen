@@ -67,6 +67,7 @@ while [ \$# -gt 0 ]; do
 done
 host="\$(printf '%s\n' "\$cfg" | sed -n 's|^proxy = "[a-z0-9]*://\[\{0,1\}\([^]"]*\)\]\{0,1\}:[0-9]*"\$|\1|p')"
 printf '%s\n' "\$cfg" | sed -n 's/^proxy-user = //p' > "$T/curl.user"
+[ -n "\$cfg" ] || printf '%s\n' "\$url" >> "$T/curl.direct"   # запрос без прокси
 [ ! -e "$T/st.down.\$host" ] || { echo "curl: (7) Failed to connect" >&2; exit 7; }
 case "\$url" in
   https://api.anthropic.com/*) printf '%s' "\${w:+404 0.123}" ;;
@@ -128,6 +129,9 @@ sed -e "s|^export PATH=.*|export PATH=\"$B:/usr/bin:/bin:/usr/sbin:/sbin\"|" \
     -e 's|^GEOSITE_EVERY=.*|GEOSITE_EVERY=86400|' \
     "$CORE/ctl" > "$T/ctl"
 grep -q "^DATA=\"$D\"" "$T/ctl" || { echo "не удалось подменить DATA в ctl"; exit 1; }
+# Та же копия, но с проверкой на root — чтобы проверить, что без root работает только ip-check-direct.
+sed -e "s|^export PATH=.*|export PATH=\"$B:/usr/bin:/bin:/usr/sbin:/sbin\"|" -e "s|^DATA=.*|DATA=\"$D\"|" \
+  "$CORE/ctl" > "$T/ctl.root"
 # Пауза «при сбое — каждые 20 с» в тестах тоже не нужна.
 sed -i '' -e 's/\[ "\$H_FAILS" -eq 0 \] || every=20/:/' "$T/ctl" 2>/dev/null \
   || sed -i -e 's/\[ "\$H_FAILS" -eq 0 \] || every=20/:/' "$T/ctl"
@@ -354,7 +358,28 @@ check "сменился IP выхода — служба репутацию са
 ctl stop >/dev/null
 check "туннель выключен — проверка по кнопке всё равно идёт через прокси" \
   '[ "$(ctl ip-check | jq -r "\"\(.ip) \(.score)\"")" = "198.51.100.20 90" ]'
-rm -f "$T/st.trust_on"
+
+section "проверка IP без прокси (ip-check-direct)"
+[ "$(id -u)" -ne 0 ] || echo "  (тесты запущены от root — проверка «без root» пропущена)"
+if [ "$(id -u)" -ne 0 ]; then
+  check "без root остальные команды не работают" '! bash "$T/ctl.root" status >/dev/null 2>&1'
+fi
+cp "$D/iptrust.json" "$T/trust.before"; clear_events; rm -f "$T/curl.direct"
+printf '{"status":"success","query":"192.0.2.33","countryCode":"RU","isp":"Home ISP","as":"AS64501 Home","mobile":false,"proxy":false,"hosting":false}' > "$T/st.ia"
+pc 192.0.2.33 no Residential 3
+out_direct="$(bash "$T/ctl.root" ip-check-direct 2>/dev/null)"
+check "без root и без прокси: IP из ip-api, via=direct, claude.ai не спрашивали" \
+  '[ "$(printf "%s" "$out_direct" | jq -r "\"\(.ip) \(.via) \(.seen_by_claude) \(.country) \(.restricted) \(.score)\"")" = "192.0.2.33 direct false NL false 97" ]'
+check "все запросы — напрямую, к claude.ai и Anthropic ни одного" \
+  '[ "$(wc -l < "$T/curl.direct" | tr -d " ")" = 2 ] && ! grep -qE "claude|anthropic" "$T/curl.direct"'
+check "ничего не записано: ни iptrust.json, ни журнал" 'cmp -s "$D/iptrust.json" "$T/trust.before" && [ -z "$(kinds)" ]'
+printf '{"status":"success","query":"12345","countryCode":"NL"}' > "$T/st.ia"
+check "ip-api вернул не IP — ошибка" '! ctl ip-check-direct >/dev/null 2>&1'
+printf '{"status":"success","query":"1.2.3.4; rm -rf /"}' > "$T/st.ia"
+check "IP с мусором — ошибка" '! ctl ip-check-direct >/dev/null 2>&1'
+printf 'garbage' > "$T/st.ia"
+check "ip-api молчит — ошибка" '! ctl ip-check-direct >/dev/null 2>&1'
+rm -f "$T/st.trust_on" "$T/curl.direct"
 ctl proxy-use main >/dev/null
 
 # ------------------------------------------------------------------ база доменов

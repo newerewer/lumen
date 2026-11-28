@@ -63,6 +63,8 @@ final class Store {
 
     /// Новая версия на GitHub (если проверка обновлений включена и версию не отложили).
     var ipChecking = false
+    /// Проверка текущего IP без прокси — только в памяти, на диск настоящий IP не пишем.
+    var directTrust: IPTrust?
     var update: Updater.Release?
     var updateCheckOn = Updater.enabled
     var updateAutoInstall = Updater.autoInstall
@@ -381,6 +383,21 @@ final class Store {
     func checkIP() {
         guard !ipChecking else { return }
         ipChecking = true
+        if saved.proxy.server.isEmpty {
+            Task {
+                do {
+                    let t = try await Core.ipCheckDirect()
+                    directTrust = t
+                    log(t.tone == .bad ? "bad" : (t.tone == .warn ? "warn" : "info"), "ip_trust",
+                        "Проверка IP без прокси: " + (t.score.map { "\($0) из 100" } ?? "нет данных"))
+                } catch {
+                    self.error = error.localizedDescription
+                    log("bad", "ip_check_failed", "Проверка IP без прокси: \(error.localizedDescription)")
+                }
+                ipChecking = false
+            }
+            return
+        }
         Task {
             do {
                 _ = try await Core.ctl("ip-check")
