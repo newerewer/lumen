@@ -477,7 +477,9 @@ struct InfoList<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(Palette.surface.opacity(0.85), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Palette.surface.opacity(0.85))
+            // Подсветка строки — во всю ширину; у крайних строк углы повторяют карточку.
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hairline))
     }
 }
@@ -522,13 +524,8 @@ struct InfoRow: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
-        // Подсветка — плашка внутри карточки, как в списках macOS: не упирается в рамку
-        // и не заходит на разделители соседних строк.
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(hover || highlighted ? Palette.surface2 : .clear)
-                .padding(.horizontal, 5).padding(.vertical, 3)
-        )
+        // Подсветка — вся строка; форму по краям задаёт карточка (InfoList обрезает по скруглению).
+        .background(hover || highlighted ? Palette.surface2 : .clear)
         .animation(.easeOut(duration: 0.12), value: hover)
         .contentShape(Rectangle())
     }

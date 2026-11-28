@@ -91,13 +91,13 @@ enum Snapshot {
         }
         do {
             let list = InfoList {
-                InfoRow(icon: "globe", title: "Прокси", value: "не указан", action: {})
+                InfoRow(icon: "globe", title: "Прокси", value: "не указан", action: {}, highlighted: true)
                 RowDivider()
                 InfoRow(icon: "shield.lefthalf.filled", title: "Kill switch", value: "Не установлен", tone: .bad, action: {}, highlighted: true)
                 RowDivider()
                 InfoRow(icon: "arrow.triangle.branch", title: "Через прокси", value: "4 приложения", action: {})
                 RowDivider()
-                InfoRow(icon: "list.bullet.rectangle", title: "Журнал", value: "Сбоев нет", tone: .ok, action: {}, highlighted: true)
+                InfoRow(icon: "list.bullet.rectangle", title: "Журнал", value: "Сбоев нет", tone: .ok, action: {})
             }
             renderView(list.padding(20).background(Palette.bg), "inforow-hover", out)
         }
