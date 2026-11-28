@@ -17,7 +17,7 @@ struct WizardView: View {
         }
         var caption: String {
             switch self {
-            case .proxy: "SOCKS5 или HTTP"
+            case .proxy: "Сервер или подписка"
             case .apps: "Что пустить через прокси"
             case .install: "Ядро, kill switch, туннель"
             case .done: "Проверка маршрута"
@@ -232,6 +232,7 @@ struct WizardProxyStep: View {
         WizardStepFrame {
             WizardTitle(title: "Вставьте прокси или подписку",
                         sub: "Ссылку на сервер (vless://, trojan://, ss://, hysteria2://, anytls://), SOCKS5 или HTTP строкой в любом из обычных форматов, либо https-ссылку подписки. Дальше всё настроится само.")
+            HStack(spacing: 10) {
             InputField("vless://…, 1.2.3.4:1080:логин:пароль или https://подписка", text: $input)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14, design: .monospaced))
@@ -246,6 +247,9 @@ struct WizardProxyStep: View {
                     subNode = nil
                     if isSubscription { loadSubscription() } else { scheduleCheck() }
                 }
+            PasteButton { input = $0 }
+                .padding(.top, 20)
+            }
 
             if !hasScheme {
                 HStack(spacing: 12) {

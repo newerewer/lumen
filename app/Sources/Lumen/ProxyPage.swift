@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // MARK: - Прокси: сервер (ссылка или поля) или подписка
@@ -30,15 +31,18 @@ struct ProxyPage: View {
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
-                        InputField(mode == .server ? "Вставьте ссылку: vless://…, ss://…, socks5://логин:пароль@хост:порт"
-                                                   : "Вставьте ссылку подписки: https://…", text: $link)
-                            .field(mono: true)
-                            .onChange(of: link) { old, new in
-                                // Вставка — разбираем сразу; посимвольный ввод ждёт Enter.
-                                if new.count - old.count > 3 { take(new) }
-                            }
-                            .onSubmit { take(link) }
-                            .help("Сервер: vless://, trojan://, ss://, hysteria2://, anytls://, socks5://, http://, а также хост:порт:логин:пароль. Подписка: https-ссылка провайдера")
+                        HStack(spacing: 10) {
+                            InputField(mode == .server ? "Вставьте ссылку: vless://…, ss://…, socks5://логин:пароль@хост:порт"
+                                                       : "Вставьте ссылку подписки: https://…", text: $link)
+                                .field(mono: true)
+                                .onChange(of: link) { old, new in
+                                    // Вставка — разбираем сразу; посимвольный ввод ждёт Enter.
+                                    if new.count - old.count > 3 { take(new) }
+                                }
+                                .onSubmit { take(link) }
+                                .help("Сервер: vless://, trojan://, ss://, hysteria2://, anytls://, socks5://, http://, а также хост:порт:логин:пароль. Подписка: https-ссылка провайдера")
+                            PasteButton { take($0) }
+                        }
                         if let n = linkNote {
                             Label(n.text, systemImage: n.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                                 .font(.system(size: 12)).foregroundStyle(n.ok ? Palette.ok : Palette.warn)
@@ -321,5 +325,30 @@ private struct NodeRow: View {
         .disabled(node.proxy == nil)
         .onHover { hover = $0 }
         .help(node.problem ?? "")
+    }
+}
+
+/// «Вставить из буфера», как в VPN-клиентах: берёт текст из буфера обмена и сразу отдаёт на разбор.
+/// Пустой буфер — подсказка, а не молчание.
+struct PasteButton: View {
+    var onPaste: (String) -> Void
+    @State private var empty = false
+
+    var body: some View {
+        Button {
+            let text = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if text.isEmpty {
+                empty = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { empty = false }
+            } else {
+                onPaste(text)
+            }
+        } label: {
+            Label(empty ? "Буфер пуст" : "Вставить", systemImage: empty ? "clipboard" : "doc.on.clipboard")
+                .fixedSize()
+        }
+        .buttonStyle(SecondaryButtonStyle())
+        .keyboardShortcut("v", modifiers: [.command, .shift])
+        .help("Вставить ссылку из буфера обмена (⇧⌘V)")
     }
 }
